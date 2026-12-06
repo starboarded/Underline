@@ -1,0 +1,1539 @@
+// Underline: an original transit-network puzzle game.
+(() => {
+'use strict';
+const MAPS = window.UNDERLINE_MAPS || [];
+const $ = s => document.querySelector(s);
+const cv = $('#game'), ctx = cv.getContext('2d');
+
+// ---------- tuning ----------
+const PW = 1400, PH = 875;            // playable area (world units)
+const DAY = 16;                       // seconds per in-game day at 1x
+const DAYN = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+// Line inks per city, in the order lines are handed out.
+const PALETTES = {
+  london:   ['#386BA9','#6A6F75','#BAC2A9','#AE6B3C','#E7230B','#DB8392','#17337E','#D79B42'],
+  paris:    ['#E5AB59','#F1899D','#81B1CF','#5E2B80','#A17C59','#A90392','#C49FD4','#1888F2'],
+  newyork:  ['#FA692D','#858585','#9E43AF','#A9010D','#7DC8CE','#212584','#F89A02','#5F2D4E'],
+  hongkong: ['#D10B00','#ED8A05','#198B7B','#F6DB00','#5B279A','#98F7D0','#E76802','#ED096C'],
+  istanbul: ['#F6CC5D','#0A3954','#F6AF77','#91D8E8','#507A60','#9A4407','#B4B1AF','#F49ED6'],
+  sydney:   ['#017484','#CF95EE','#6D996D','#F76ED4','#F0E568','#049859','#B1ECF7','#738FA0'],
+  seattle:  ['#1D7C41','#94C7B7','#6B367E','#1A3499','#539AE4','#0B4529','#727D8C','#EC7477'],
+  budapest: ['#AD0069','#D78501','#D9C6A6','#AB1001','#47065C','#F7C118','#D589C9','#AB5D00'],
+};
+let COLORS = PALETTES.london;
+// Riders drawn on a train: white on dark inks, ink on pale ones.
+const paxInk = c => { const n = parseInt(c.slice(1), 16), l = .299 * (n >> 16) + .587 * (n >> 8 & 255) + .114 * (n & 255); return l > 165 ? '#1A1F29' : '#fff'; };
+const MAX_LINES = 8;
+const ST_R = 11, LW = 7, GAP = LW + 1.8, HANDLE = 24, TLEN = 25, TWID = 14;
+const CAP = 6, CAP_X = 18, FAIL_T = 42, CAR = 6;
+const VMAX = 74, ACC = 110, BOARD_T = 0.3, BOARD_X = 0.1, DWELL = 0.4;
+const TRANSFER = 1.6, REVERSE = 2.4;
+const PAPER = '#ECEEE7', WATER = '#A6CFE5', SHORE = '#7FB2D2', INK = '#1A1F29', ALERT = '#E5484D', CASE = '#FAFAF6';
+const COMMON = ['circle','triangle','square'];
+const RULES = {
+  london:   {lines:3, trains:3, cross:3, speed:1,    spawn:1,    special:['pentagon','star','diamond','cross'], blurb:'The Thames loops through the middle. Three tunnels to start.'},
+  paris:    {lines:3, trains:3, cross:3, speed:1,    spawn:1.12, special:['diamond','star','drop','pentagon'], blurb:'Compact and quick: stations appear faster along the Seine.'},
+  newyork:  {lines:3, trains:3, cross:4, speed:1.1,  spawn:1,    special:['star','pentagon','cross','hexagon'], blurb:'Islands and rivers everywhere. Faster trains, four tunnels.'},
+  hongkong: {lines:3, trains:3, cross:4, speed:1,    spawn:1,    special:['hexagon','star','diamond','drop'], blurb:'Harbour, peaks and islands. Four tunnels to start.'},
+  istanbul: {lines:3, trains:3, cross:2, speed:1,    spawn:1,    special:['drop','star','pentagon','cross'], blurb:'Europe on one shore, Asia on the other. Only two tunnels.'},
+  sydney:   {lines:3, trains:3, cross:3, speed:1,    spawn:1,    special:['star','hexagon','cross','diamond'], blurb:'The harbour reaches far inland. Bridges, not tunnels.'},
+  seattle:  {lines:3, trains:3, cross:3, speed:1,    spawn:0.95, special:['pentagon','drop','star','hexagon'], blurb:'Squeezed between the Sound and the lakes.'},
+  budapest: {lines:4, trains:3, cross:2, speed:0.95, spawn:1,    special:['cross','diamond','star','pentagon'], blurb:'One river, two banks. Four lines, only two bridges.'},
+};
+
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = t => t * t * (3 - 2 * t);
+const rnd = (a, b) => a + Math.random() * (b - a);
+const expo = m => -Math.log(1 - Math.random()) * m;
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem('underline.' + k)); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem('underline.' + k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
+};
+
+let G = null, drag = null, W = 0, H = 0, DPR = 1, lastT = 0, hudDirty = true, touch = false;
+const px = n => n * (touch ? 2.2 : 1) / cam.s;   // screen pixels -> world units, larger for fingers
+const cam = { s: 1, ox: 0, oy: 0, ready: false };
+
+// ---------- sound (off by default; synthesized, no audio files) ----------
+const SND = { on: store.get('sound') === true, ac: null, last: {} };
+const SCALE = { circle: 523.25, triangle: 587.33, square: 659.25, pentagon: 783.99, star: 880, diamond: 1046.5, cross: 1174.66, hexagon: 1318.51, drop: 1567.98 };
+function sfx(kind, arg) {
+  if (!SND.on) return;
+  try {
+    if (!SND.ac) SND.ac = new (window.AudioContext || window.webkitAudioContext)();
+    const ac = SND.ac, t = ac.currentTime;
+    if (ac.state === 'suspended') ac.resume();
+    if (SND.last[kind] !== undefined && t - SND.last[kind] < (kind === 'ride' ? .09 : .05)) return;
+    SND.last[kind] = t;
+    const tone = (f, at, dur, vol, type) => {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = type || 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(.0001, t + at); g.gain.exponentialRampToValueAtTime(vol, t + at + .012); g.gain.exponentialRampToValueAtTime(.0001, t + at + dur);
+      o.connect(g).connect(ac.destination); o.start(t + at); o.stop(t + at + dur + .05);
+    };
+    if (kind === 'station') tone(SCALE[arg] || 523.25, 0, .5, .07);
+    else if (kind === 'ride') tone(1760 + Math.random() * 220, 0, .07, .018, 'triangle');
+    else if (kind === 'line') { tone(392, 0, .18, .05, 'triangle'); tone(587.33, .07, .25, .05, 'triangle'); }
+    else if (kind === 'week') { tone(523.25, 0, .4, .06); tone(659.25, .12, .4, .06); tone(783.99, .24, .6, .06); }
+    else if (kind === 'warn') tone(196, 0, .35, .06, 'triangle');
+    else if (kind === 'over') { tone(392, 0, .5, .07, 'triangle'); tone(311.13, .25, .5, .07, 'triangle'); tone(261.63, .5, .9, .07, 'triangle'); }
+    else if (kind === 'no') tone(150, 0, .15, .05, 'square');
+  } catch (e) { SND.on = false; }
+}
+
+// ---------- shapes ----------
+function regular(c, x, y, r, n, rot) {
+  for (let i = 0; i < n; i++) { const a = rot + i * 2 * Math.PI / n, px = x + Math.cos(a) * r, py = y + Math.sin(a) * r; i ? c.lineTo(px, py) : c.moveTo(px, py); }
+  c.closePath();
+}
+function shapePath(c, sh, x, y, r) {
+  c.beginPath();
+  if (sh === 'circle') c.arc(x, y, r, 0, Math.PI * 2);
+  else if (sh === 'triangle') regular(c, x, y + r * .2, r * 1.34, 3, -Math.PI / 2);
+  else if (sh === 'square') c.rect(x - r * .9, y - r * .9, r * 1.8, r * 1.8);
+  else if (sh === 'pentagon') regular(c, x, y + r * .06, r * 1.1, 5, -Math.PI / 2);
+  else if (sh === 'hexagon') regular(c, x, y, r * 1.06, 6, 0);
+  else if (sh === 'diamond') regular(c, x, y, r * 1.26, 4, -Math.PI / 2);
+  else if (sh === 'star') {
+    for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? r * .56 : r * 1.34, px = x + Math.cos(a) * q, py = y + Math.sin(a) * q; i ? c.lineTo(px, py) : c.moveTo(px, py); }
+    c.closePath();
+  } else if (sh === 'cross') {
+    const a = r * .4, b = r * 1.1;
+    const P = [[-a,-b],[a,-b],[a,-a],[b,-a],[b,a],[a,a],[a,b],[-a,b],[-a,a],[-b,a],[-b,-a],[-a,-a]];
+    P.forEach((p, i) => i ? c.lineTo(x + p[0], y + p[1]) : c.moveTo(x + p[0], y + p[1])); c.closePath();
+  } else if (sh === 'drop') {
+    c.moveTo(x, y - r * 1.32);
+    c.bezierCurveTo(x + r * .5, y - r * .66, x + r, y - r * .2, x + r, y + r * .22);
+    c.arc(x, y + r * .22, r, 0, Math.PI, false);
+    c.bezierCurveTo(x - r, y - r * .2, x - r * .5, y - r * .66, x, y - r * 1.32);
+    c.closePath();
+  }
+}
+
+// ---------- map ----------
+function prepMap(m) {
+  if (m.p2d) return m;
+  const p = new Path2D();
+  for (const r of m.water) { p.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) p.lineTo(r[i], r[i + 1]); p.closePath(); }
+  m.p2d = p; return m;
+}
+function buildMask(m) {
+  const [x0, y0, x1, y1] = m.extent, k = 0.5;
+  const w = Math.ceil((x1 - x0) * k), h = Math.ceil((y1 - y0) * k);
+  const c2 = document.createElement('canvas'); c2.width = w; c2.height = h;
+  const c = c2.getContext('2d', { willReadFrequently: true });
+  c.setTransform(k, 0, 0, k, -x0 * k, -y0 * k); c.fillStyle = '#000'; c.fill(m.p2d, 'evenodd');
+  const d = c.getImageData(0, 0, w, h).data, mask = new Uint8Array(w * h);
+  for (let i = 0; i < mask.length; i++) mask[i] = d[i * 4 + 3] > 127 ? 1 : 0;
+  return { x0, y0, k, w, h, mask };
+}
+function isWater(x, y) {
+  const M = G.mask, i = Math.floor((x - M.x0) * M.k), j = Math.floor((y - M.y0) * M.k);
+  if (i < 0 || j < 0 || i >= M.w || j >= M.h) return false;
+  return M.mask[j * M.w + i] === 1;
+}
+function nearWater(x, y, r) {
+  if (isWater(x, y)) return true;
+  for (let a = 0; a < 8; a++) if (isWater(x + Math.cos(a * Math.PI / 4) * r, y + Math.sin(a * Math.PI / 4) * r)) return true;
+  return false;
+}
+
+// ---------- geometry ----------
+const DIR = Array.from({ length: 8 }, (_, k) => [Math.cos(k * Math.PI / 4), Math.sin(k * Math.PI / 4)]);   // 0 = east, clockwise on screen
+const m8 = k => ((k % 8) + 8) % 8;
+function offsetPoly(pts, off) {
+  const n = [];
+  for (let k = 0; k < pts.length - 1; k++) { const dx = pts[k + 1][0] - pts[k][0], dy = pts[k + 1][1] - pts[k][1], l = Math.hypot(dx, dy) || 1; n.push([-dy / l, dx / l]); }
+  return pts.map((p, i) => {
+    let v;
+    if (i === 0) v = n[0]; else if (i === pts.length - 1) v = n[n.length - 1];
+    else { const a = n[i - 1], b = n[i]; let mx = a[0] + b[0], my = a[1] + b[1]; const l = Math.hypot(mx, my) || 1; mx /= l; my /= l; const sc = 1 / Math.max(.5, mx * a[0] + my * a[1]); v = [mx * sc, my * sc]; }
+    return [p[0] + v[0] * off, p[1] + v[1] * off];
+  });
+}
+function roundCorners(pts, r) {
+  if (pts.length < 3) return pts;
+  const out = [pts[0]];
+  for (let k = 1; k < pts.length - 1; k++) {
+    const p0 = pts[k - 1], p1 = pts[k], p2 = pts[k + 1];
+    const d1 = Math.hypot(p0[0] - p1[0], p0[1] - p1[1]), d2 = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+    const rr = Math.min(r, d1 * .45, d2 * .45);
+    if (rr < 1) { out.push(p1); continue; }
+    const q1 = [p1[0] + (p0[0] - p1[0]) / d1 * rr, p1[1] + (p0[1] - p1[1]) / d1 * rr];
+    const q2 = [p1[0] + (p2[0] - p1[0]) / d2 * rr, p1[1] + (p2[1] - p1[1]) / d2 * rr];
+    for (let i = 0; i <= 6; i++) { const t = i / 6, u = 1 - t; out.push([u * u * q1[0] + 2 * t * u * p1[0] + t * t * q2[0], u * u * q1[1] + 2 * t * u * p1[1] + t * t * q2[1]]); }
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+const pairKey = (a, b) => a.id < b.id ? a.id + '-' + b.id : b.id + '-' + a.id;
+function distSeg(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+  const t = l ? clamp(((px - ax) * dx + (py - ay) * dy) / l, 0, 1) : 0;
+  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+}
+function distPoly(p, pts) { let b = 1e9; for (let k = 0; k < pts.length - 1; k++) b = Math.min(b, distSeg(p.x, p.y, pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1])); return b; }
+
+// ---------- water crossings ----------
+function crossCount(pts) {
+  let n = 0, inW = false, run = 0;
+  for (let k = 0; k < pts.length - 1; k++) {
+    const [x0, y0] = pts[k], [x1, y1] = pts[k + 1], steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 2.5));
+    for (let i = k ? 1 : 0; i <= steps; i++) {
+      const t = i / steps;
+      if (isWater(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)) { run++; if (!inW && run >= 2) { inW = true; n++; } }
+      else { run = 0; inW = false; }
+    }
+  }
+  return n;
+}
+
+// ---------- link shapes ----------
+// A link between two stops is a run of octilinear legs joined by 45° bends: one bend as a rule,
+// two when that is what keeps a line from turning more than 90° at any stop.
+function split2(vx, vy, p, q) {                        // v = X·DIR[p] + Y·DIR[q]
+  const [ax, ay] = DIR[p], [bx, by] = DIR[q], det = ax * by - ay * bx;
+  return [(vx * by - vy * bx) / det, (ax * vy - ay * vx) / det];
+}
+function linkShapes(A, B) {                            // every candidate shape from A to B
+  const vx = B.x - A.x, vy = B.y - A.y, len = Math.hypot(vx, vy), out = [];
+  const add = (seq, lens) => {
+    const raw = [[A.x, A.y]]; let x = A.x, y = A.y;
+    for (let i = 0; i < seq.length - 1; i++) { x += DIR[seq[i]][0] * lens[i]; y += DIR[seq[i]][1] * lens[i]; raw.push([x, y]); }
+    raw.push([B.x, B.y]);
+    out.push({ seq, id: seq.join(''), raw, bends: seq.length - 1, cls: seq[0] & 1 });
+  };
+  const bulge = (p, c, q) => {                         // p and q at right angles, c between them
+    const [P, Q] = split2(vx, vy, p, q), m = Math.min(P, Q);
+    if (m < 14) return;
+    const h = m - Math.min(m * .5, 28);
+    add([p, c, q], [P - h, h * Math.SQRT2, Q - h]);
+  };
+  if (len < 1) add([0], [0]);
+  else {
+    let t = Math.atan2(vy, vx) / (Math.PI / 4); t = ((t % 8) + 8) % 8;
+    const d = Math.floor(t) % 8, e = m8(d + 1), [X, Y] = split2(vx, vy, d, e);
+    if (X < 1 || Y < 1) {                              // dead straight
+      const c = Y < 1 ? d : e;
+      add([c], [len]); bulge(m8(c - 1), c, m8(c + 1)); bulge(m8(c + 1), c, m8(c - 1));
+    } else {
+      add([d, e], [X, Y]); add([e, d], [Y, X]);                          // one bend, either end
+      add([d, e, d], [X / 2, Y, X / 2]); add([e, d, e], [Y / 2, X, Y / 2]); // a jog: leaves and arrives the same way
+      bulge(m8(d - 1), d, e); bulge(e, d, m8(d - 1)); bulge(d, e, m8(e + 1)); bulge(m8(e + 1), e, d);   // a quarter turn
+    }
+  }
+  if (len >= 1) {
+    // Hooks: a link that keeps turning in 45° steps, for a line that has to double back on itself.
+    // It leaves on p, curves through two short diagonals and arrives three steps round (135°).
+    const r = clamp(len * .3, 16, 34);
+    for (let p = 0; p < 8; p++) for (const t of [1, -1]) {
+      const q1 = m8(p + t), q2 = m8(p + 2 * t), q3 = m8(p + 3 * t);
+      const [a, d] = split2(vx - r * (DIR[q1][0] + DIR[q2][0]), vy - r * (DIR[q1][1] + DIR[q2][1]), p, q3);
+      if (a >= 14 && d >= 14) add([p, q1, q2, q3], [a, r, r, d]);
+    }
+  }
+  for (const sh of out) { sh.pts = roundCorners(sh.raw, 18); sh.wet = crossCount(sh.pts); }
+  // A hook is only there to finish a turn: it may not take a line around water the plain shapes cross.
+  const plainWet = Math.min(...out.filter(sh => sh.bends <= 2).map(sh => sh.wet));
+  const res = out.filter(sh => sh.bends <= 2 || sh.wet === plainWet);
+  res.oneBend = res.some(sh => sh.bends === 1);
+  return res;
+}
+function shapesOf(a, b) {                              // cached, always from the lower id
+  const k = pairKey(a, b); let v = G.segCache.get(k);
+  if (!v) { v = a.id < b.id ? linkShapes(a, b) : linkShapes(b, a); G.segCache.set(k, v); }
+  return v;
+}
+// Costs. Crossings first (never spend a tunnel or bridge a shape could avoid, even to save a sharp
+// turn), then turns sharper than 90° at a stop, then the player's chosen bend, then extra bends,
+// matching lines that share the link, keeping a link's current shape, and turning at a stop at all.
+// A right-angle turn at a stop is fine, and cheaper than giving a link a second bend to avoid it;
+// where a line must double back, it turns 90° at the stop and its links bend in 45° steps the rest.
+const K_WET = 10000, K_SHARP = 1000, K_PREF = 12, K_HOOK = 9, K_TWO = 3, K_SHARE = 2, K_RIGHT = 2, K_KEEP = 1.5, K_TURN = .5;
+const bendCost = s => s.bends > 2 ? K_TWO + K_HOOK : s.bends > 1 ? K_TWO : 0;
+const turnCost = (e, s) => { const t = m8(s - e), n = Math.min(t, 8 - t); return n === 0 ? 0 : n === 1 ? K_TURN : n === 2 ? K_RIGHT : K_SHARP * (n - 2); };
+function solveLine(L, st, loop, share) {
+  const n = st.length, m = loop ? n : n - 1, C = [];
+  for (let i = 0; i < m; i++) {
+    const a = st[i], b = st[(i + 1) % n], k = pairKey(a, b), rev = a.id > b.id, list = shapesOf(a, b);
+    const pref = list.oneBend && L.flips && L.flips.has(k) ? +L.flips.get(k) : -1, keep = L.keep && L.keep.get(k), sh = share && share.get(k);
+    C.push(list.map(s => ({ s, k, a, b,
+      st: rev ? m8(s.seq.at(-1) + 4) : s.seq[0], en: rev ? m8(s.seq[0] + 4) : s.seq.at(-1),
+      c: K_WET * s.wet + bendCost(s) + s.cls * .01 + (pref >= 0 && s.cls !== pref ? K_PREF : 0) + (keep && keep !== s.id ? K_KEEP : 0) + (sh && sh !== s.id ? K_SHARE : 0) })));
+  }
+  const run = first => {                               // dynamic programming along the chain
+    let cost = C[0].map((x, j) => first === undefined || first === j ? x.c : Infinity);
+    const back = [];
+    for (let i = 1; i < m; i++) {
+      const nc = [], nb = [];
+      for (const y of C[i]) { let best = Infinity, bj = 0; C[i - 1].forEach((x, j) => { const v = cost[j] + turnCost(x.en, y.st); if (v < best) { best = v; bj = j; } }); nc.push(best + y.c); nb.push(bj); }
+      cost = nc; back.push(nb);
+    }
+    let best = Infinity, bj = 0;
+    C[m - 1].forEach((y, j) => { const v = cost[j] + (loop ? turnCost(y.en, C[0][first].st) : 0); if (v < best) { best = v; bj = j; } });
+    const pick = [bj]; for (let i = m - 2; i >= 0; i--) pick.unshift(back[i][pick[0]]);
+    return { best, pick };
+  };
+  let r;
+  if (loop) for (let f = 0; f < C[0].length; f++) { const t = run(f); if (!r || t.best < r.best) r = t; }
+  else r = run();
+  const links = r.pick.map((j, i) => C[i][j]);
+  return { links, cross: links.reduce((t, x) => t + x.s.wet, 0) };
+}
+// Shapes for every live line, in line order; a line leans toward the shapes earlier lines already
+// use on a shared link, so bundles stay parallel. `ov` swaps in a proposed stop list for one line.
+function solveAll(ov) {
+  const share = new Map(), res = new Map(), list = G.lines.filter(l => !l.closing);
+  let cross = 0;
+  if (ov && !list.includes(ov.L)) list.push(ov.L);
+  for (const L of list) {
+    const mine = ov && ov.L === L, st = mine ? ov.st : L.st, loop = mine ? ov.loop : L.loop;
+    if (st.length < (loop ? 3 : 2)) continue;
+    const r = solveLine(L, st, loop, share);
+    res.set(L, r); cross += r.cross;
+    for (const x of r.links) if (!share.has(x.k)) share.set(x.k, x.s.id);
+  }
+  return { res, cross };
+}
+function crossOK(L, st, loop) {
+  const X = L || { flips: new Map(), keep: new Map(), st: [] }, t = solveAll({ L: X, st, loop });
+  const had = new Set(); for (let i = 0; i < X.st.length; i++) if (X.st.length > 1 && (i < X.st.length - 1 || X.loop)) had.add(pairKey(X.st[i], X.st[(i + 1) % X.st.length]));
+  const r = t.res.get(X);
+  G.tried = r ? r.links.filter(x => !had.has(x.k)) : [];   // the new links, for the red preview
+  return t.cross <= G.crossTotal;
+}
+function noCross(S) {
+  sfx('no'); toast(`No ${G.m.cross}s left`); flashItem('cross');
+  if (drag && S) { drag.bad = S; drag.badPts = (G.tried || []).map(x => x.a.id > x.b.id ? x.s.pts.slice().reverse() : x.s.pts); }
+}
+// The shape a line takes from station S toward a free point (the pointer), turning at most 90°
+// from the direction it arrives in, and keeping off the water where it can.
+function freeShape(S, P, inDir = -1, outDir = -1) {
+  let best = null, bc = Infinity;
+  for (const s of linkShapes(S, P)) {
+    const c = K_WET * s.wet + bendCost(s) + s.cls * .01 + (inDir >= 0 ? turnCost(inDir, s.seq[0]) : 0) + (outDir >= 0 ? turnCost(s.seq.at(-1), outDir) : 0);
+    if (c < bc) { bc = c; best = s; }
+  }
+  return best.pts;
+}
+// Directions (0-7) along line L's current shapes.
+function leaveIdx(L, S, T) { const sh = L.shapeAt && L.shapeAt.get(pairKey(S, T)); return !sh ? -1 : S.id < T.id ? sh.seq[0] : m8(sh.seq.at(-1) + 4); }
+function arriveIdx(L, R, S) { const sh = L.shapeAt && L.shapeAt.get(pairKey(R, S)); return !sh ? -1 : R.id < S.id ? sh.seq.at(-1) : m8(sh.seq[0] + 4); }
+const leaveDir = (L, S, T) => DIR[Math.max(0, leaveIdx(L, S, T))];
+function linkPts(L, a, b, off) {
+  const sh = L.shapeAt.get(pairKey(a, b));
+  const pts = roundCorners(off ? offsetPoly(sh.raw, off) : sh.raw, 18).slice();
+  return a.id > b.id ? pts.reverse() : pts;
+}
+
+// ---------- lines & paths ----------
+const valid = L => !L.closing && L.st.length >= (L.loop ? 3 : 2);
+function buildPath(L, segs) {
+  const X = [], Y = [], stopIdx = [];
+  segs.forEach(s => { stopIdx.push(X.length); for (const p of s.pts) { X.push(p[0]); Y.push(p[1]); } });
+  if (!L.loop) stopIdx.push(X.length - 1);
+  const C = new Float64Array(X.length);
+  for (let k = 1; k < X.length; k++) C[k] = C[k - 1] + Math.hypot(X[k] - X[k - 1], Y[k] - Y[k - 1]);
+  return { X, Y, C, total: C[C.length - 1], stopD: stopIdx.map(i => C[i]), st: L.st.slice(), loop: L.loop };
+}
+function pointAt(P, d) {
+  const C = P.C, n = C.length;
+  d = clamp(d, 0, P.total);
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (C[m] <= d) lo = m; else hi = m; }
+  const l = C[hi] - C[lo] || 1, t = (d - C[lo]) / l;
+  const tx = (P.X[hi] - P.X[lo]) / l, ty = (P.Y[hi] - P.Y[lo]) / l;
+  return { x: P.X[lo] + (P.X[hi] - P.X[lo]) * t, y: P.Y[lo] + (P.Y[hi] - P.Y[lo]) * t, tx, ty };
+}
+function project(P, q) {
+  let best = 1e18, bd = 0, btx = 1, bty = 0;
+  for (let k = 0; k < P.X.length - 1; k++) {
+    const ax = P.X[k], ay = P.Y[k], dx = P.X[k + 1] - ax, dy = P.Y[k + 1] - ay, l2 = dx * dx + dy * dy;
+    if (!l2) continue;
+    const t = clamp(((q.x - ax) * dx + (q.y - ay) * dy) / l2, 0, 1), px = ax + dx * t, py = ay + dy * t, d2 = (q.x - px) ** 2 + (q.y - py) ** 2;
+    if (d2 < best) { const l = Math.sqrt(l2); best = d2; bd = P.C[k] + l * t; btx = dx / l; bty = dy / l; }
+  }
+  return { d: bd, tx: btx, ty: bty, dist: Math.sqrt(best) };
+}
+function trainPos(T) { const q = pointAt(T.line.path, T.d); return { x: q.x + T.vis.x, y: q.y + T.vis.y, tx: q.tx, ty: q.ty }; }
+
+// For a link A->B (A has the lower id) shared by several lines: how far line L belongs on the
+// right-hand side of A->B. Positive = right. It looks at where L heads after B and where it comes
+// from before A (a couple of stops deep, with falling weight) so lines split without crossing.
+function sideScore(L, A, B) {
+  const st = L.st, n = st.length, ia = st.indexOf(A), ib = st.indexOf(B);
+  const step = L.loop ? ((ia + 1) % n === ib ? 1 : -1) : (ib === ia + 1 ? 1 : -1);
+  const at = i => L.loop ? st[((i % n) + n) % n] : st[i];
+  const fw = leaveDir(L, A, B), bk = leaveDir(L, B, A);
+  const rA = [-fw[1], fw[0]], rB = [bk[1], -bk[0]];
+  let score = 0;
+  const walk = (start, dirStep, r) => {
+    let w = 1, cur = st[start];
+    for (let k = 1; k <= 3; k++) {
+      const nx = at(start + dirStep * k);
+      if (!nx || nx === A || nx === B) break;
+      // the first leg out, plus the overall heading to the next stop: turning at a stop costs, so a line often
+      // carries straight on through a stop and only turns further along
+      const v = leaveDir(L, cur, nx), cx = nx.x - cur.x, cy = nx.y - cur.y, cl = Math.hypot(cx, cy) || 1;
+      score += w * (v[0] * r[0] + v[1] * r[1] + .5 * (cx * r[0] + cy * r[1]) / cl);
+      w *= .25; cur = nx;
+    }
+  };
+  walk(ib, step, rB);    // beyond B, continuing away from A
+  walk(ia, -step, rA);   // before A, back toward where the line came from
+  return score;
+}
+// A loop's one T: at the stop where it was closed, square to the line, pointing out of the bend.
+function loopTee(L, segs) {
+  const st = L.st, n = st.length, A = st[0];
+  const f = segs[0].pts[0], g = segs[segs.length - 1].pts.at(-1), bx = (f[0] + g[0]) / 2, by = (f[1] + g[1]) / 2;
+  const u1 = leaveDir(L, A, st[1]), u2 = leaveDir(L, A, st[n - 1]);
+  let tx = u1[0] - u2[0], ty = u1[1] - u2[1], tl = Math.hypot(tx, ty);
+  if (tl < .1) { tx = u1[0]; ty = u1[1]; tl = 1; }
+  let nx = -ty / tl, ny = tx / tl;
+  const sx = u1[0] + u2[0], sy = u1[1] + u2[1];
+  let out = -(nx * sx + ny * sy);                      // away from the inside of the bend
+  if (Math.abs(out) < .05) {                           // straight through: away from the loop's middle
+    let cx = 0, cy = 0; for (const S of st) { cx += S.x / n; cy += S.y / n; }
+    out = nx * (A.x - cx) + ny * (A.y - cy);
+  }
+  if (out < 0) { nx = -nx; ny = -ny; }
+  return { end: 'loop', x: bx, y: by, ux: nx, uy: ny, tx: bx + nx * HANDLE, ty: by + ny * HANDLE, u1, u2 };
+}
+function rebuildAll() {
+  const old = new Map();
+  for (const T of G.trains) if (!T.line.closing && T.line.path) { const q = trainPos(T); old.set(T, { x: q.x, y: q.y, hx: q.tx * T.dir, hy: q.ty * T.dir, at: T.state === 'dwell' ? T.line.path.st[T.at] : null }); }
+  const solved = solveAll(); G.usedX = solved.cross;
+  for (const L of G.lines) {
+    const r = solved.res.get(L); if (!r) continue;
+    L.shapeAt = new Map(r.links.map(x => [x.k, x.s])); L.keep = new Map(r.links.map(x => [x.k, x.s.id]));
+  }
+  const act = G.lines.filter(valid), groups = new Map();
+  const gk = (L, a, b) => { const k = pairKey(a, b); return k + ':' + L.shapeAt.get(k).id; };
+  const seqOf = L => L.loop ? [...L.st, L.st[0]] : L.st;
+  const ends = new Map();
+  for (const L of act) { const s = seqOf(L); for (let i = 0; i < s.length - 1; i++) { const k = gk(L, s[i], s[i + 1]); if (!groups.has(k)) { groups.set(k, []); ends.set(k, s[i].id < s[i + 1].id ? [s[i], s[i + 1]] : [s[i + 1], s[i]]); } groups.get(k).push(L); } }
+  for (const [k, arr] of groups) {
+    if (arr.length < 2) continue;
+    const [A, B] = ends.get(k), sc = new Map(arr.map(L => [L, sideScore(L, A, B)]));
+    arr.sort((x, y) => (sc.get(x) - sc.get(y)) || (G.lines.indexOf(x) - G.lines.indexOf(y)));
+  }
+  for (const L of G.lines) {
+    if (L.closing) continue;
+    if (!valid(L)) { L.segs = []; L.hd = []; continue; }
+    const s = seqOf(L), segs = [];
+    for (let i = 0; i < s.length - 1; i++) {
+      const a = s[i], b = s[i + 1], arr = groups.get(gk(L, a, b)), idx = arr.indexOf(L);
+      const pts = linkPts(L, a, b, (idx - (arr.length - 1) / 2) * GAP);
+      segs.push({ a, b, pts, parts: wetParts(pts), hstamp: -1, holes: [] });
+    }
+    L.segs = segs; L.lastSegs = segs;   // kept so a deleted line can still be shown while its trains finish
+    const sig = segs.map(g => g.pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')).join('|') + (L.loop ? 'L' : '');
+    if (sig !== L.sig) { L.sig = sig; L.path = buildPath(L, segs); L.changed = true; }
+    L.hd = [];
+    if (!L.loop) {
+      const ends = [['head', segs[0].pts, 0], ['tail', segs[segs.length - 1].pts, 1]];
+      for (const [end, pts, rev] of ends) {
+        const arr = rev ? pts.slice().reverse() : pts, p0 = arr[0];
+        let p1 = arr[1];
+        for (const p of arr) { if (Math.hypot(p[0] - p0[0], p[1] - p0[1]) > 6) { p1 = p; break; } }
+        const dx = p0[0] - p1[0], dy = p0[1] - p1[1], l = Math.hypot(dx, dy) || 1;
+        L.hd.push({ end, x: p0[0], y: p0[1], ux: dx / l, uy: dy / l, tx: p0[0] + dx / l * HANDLE, ty: p0[1] + dy / l * HANDLE });
+      }
+    } else L.hd.push(loopTee(L, segs));
+  }
+  for (const T of G.trains) if (T.line.changed && old.has(T)) remap(T, old.get(T));
+  for (const L of G.lines) L.changed = false;
+  G.routesDirty = true; hudDirty = true;
+}
+function remap(T, o) {
+  const P = T.line.path;
+  if (T.state === 'dwell' && o.at) {
+    const i = P.st.indexOf(o.at);
+    if (i >= 0) { T.at = i; T.d = P.stopD[i]; setVis(T, o); return; }
+  }
+  const pr = project(P, o);
+  T.d = pr.d; T.dir = (pr.tx * o.hx + pr.ty * o.hy) >= 0 ? 1 : -1;
+  if (T.state === 'dwell') { T.state = 'move'; T.v = 0; }
+  assignNext(T); setVis(T, o);
+}
+function setVis(T, o) { const q = pointAt(T.line.path, T.d); T.vis = { x: o.x - q.x, y: o.y - q.y }; }
+function assignNext(T) {
+  const P = T.line.path, n = P.st.length;
+  if (T.dir > 0) {
+    let i = P.stopD.findIndex((d, k) => k < n && d > T.d + .01);
+    if (i < 0 || i >= n) i = P.loop ? 0 : n - 1;
+    T.tgt = i;
+  } else {
+    let i = -1;
+    for (let k = n - 1; k >= 0; k--) if (P.stopD[k] < T.d - .01) { i = k; break; }
+    if (i < 0) { if (P.loop) { T.d += P.total; i = n - 1; } else i = 0; }
+    T.tgt = i;
+  }
+}
+function newLine(st) {
+  const used = new Set(G.lines.filter(l => !l.closing).map(l => l.ci));   // a deleted line gives up its colour at once
+  let ci = -1; for (let i = 0; i < G.linesOwned; i++) if (!used.has(i)) { ci = i; break; }
+  if (ci < 0) return null;
+  const L = { id: G.nid++, ci, st: st.slice(), loop: false, flips: new Map(), keep: new Map(), shapeAt: new Map(), segs: [], hd: [], path: null, closing: false, sig: '' };
+  G.lines.push(L); rebuildAll(); sfx('line'); return L;
+}
+function freeColor() { const used = new Set(G.lines.filter(l => !l.closing).map(l => l.ci)); for (let i = 0; i < G.linesOwned; i++) if (!used.has(i)) return i; return -1; }
+function closeLine(L) {
+  const mine = G.trains.filter(t => t.line === L);
+  if (!L.path || !mine.length) { removeLine(L); rebuildAll(); return; }
+  L.closing = true;
+  // the route its trains are finishing stays on the map, faded, until the last of them has gone
+  L.segs = L.lastSegs || []; L.hd = [];
+  for (const T of mine) if (!T.leaving) T.leaving = 'stock';
+  rebuildAll();
+}
+function removeLine(L) { const i = G.lines.indexOf(L); if (i >= 0) G.lines.splice(i, 1); hudDirty = true; G.routesDirty = true; }
+
+// ---------- trains ----------
+function mkTrain(L, i) {
+  const P = L.path;
+  return { id: G.nid++, line: L, d: P.stopD[i], dir: (!P.loop && i === P.st.length - 1) ? -1 : 1, v: 0, state: 'dwell', at: i, tgt: i, dwT: 0, act: .2, cars: 0, pax: [], vis: { x: 0, y: 0 }, leaving: null };
+}
+function addTrainAt(L, p) {
+  const pr = project(L.path, p);
+  const T = { id: G.nid++, line: L, d: pr.d, dir: 1, v: 0, state: 'move', at: 0, tgt: 0, dwT: 0, act: 0, cars: 0, pax: [], vis: { x: 0, y: 0 }, leaving: null };
+  assignNext(T); G.trains.push(T); hudDirty = true; return T;
+}
+const cap = T => CAR * (1 + T.cars);
+// Room left once carriages already pulled off (still coupled until the next stop) have gone.
+const capLeft = T => CAR * (1 + T.cars - (T.carOut ? T.carOut.length : 0));
+// A pulled-off carriage uncouples at the train's next stop, then joins its new train or stock.
+function detachCars(T) {
+  for (const to of T.carOut || []) {
+    T.cars--;
+    if (to && G.trains.includes(to) && !to.leaving && valid(to.line)) to.cars++; else G.inv.cars++;
+  }
+  T.carOut = null; hudDirty = true;
+}
+function nextOf(P, i, dir) {
+  const n = P.st.length; let j = i + dir;
+  if (P.loop) return { j: (j + n) % n, dir };
+  if (j < 0 || j >= n) { dir = -dir; j = i + dir; }
+  return { j, dir };
+}
+function updTrain(T, dt) {
+  const L = T.line, P = L.path;
+  if (!P || (!L.closing && !valid(L))) return;
+  const k = Math.exp(-dt * 7); T.vis.x *= k; T.vis.y *= k;
+  if (T.state === 'dwell') {
+    T.dwT += dt; T.act -= dt;
+    let guard = 0;
+    while (T.act <= 0 && T.state === 'dwell' && guard++ < 40) {
+      if (!board(T)) { if (T.dwT >= DWELL) depart(T); else T.act = DWELL - T.dwT; }
+    }
+    return;
+  }
+  const tgtD = (P.loop && T.dir > 0 && T.tgt === 0) ? P.total : P.stopD[T.tgt];
+  const rem = (tgtD - T.d) * T.dir, S = P.st[T.tgt];
+  const vmax = VMAX * G.R.speed, brake = T.v * T.v / (2 * ACC);
+  // Whether to stop is settled where the train would start braking: it stops only if someone gets
+  // on or off there; otherwise it runs through at speed.
+  if (!T.plan || T.plan.S !== S) T.plan = { S, stop: null };
+  if (T.plan.stop === null && rem <= brake + .5) T.plan.stop = needStop(T, T.tgt);
+  if (T.plan.stop === false) {
+    T.v = Math.min(vmax, T.v + ACC * dt);
+    const step = T.v * dt;
+    if (step < rem) { T.d += step * T.dir; return; }
+    passBy(T); T.d += (step - rem) * T.dir;
+    return;
+  }
+  if (rem <= .05) { arrive(T); return; }
+  T.v = rem <= brake + .5 ? Math.max(10, T.v - ACC * dt) : Math.min(vmax, T.v + ACC * dt);
+  const step = Math.min(rem, T.v * dt);
+  T.d += step * T.dir;
+  if (step >= rem - 1e-6) arrive(T);
+}
+// Does the train have business at stop i: riders getting off, riders it can take on, or a reason
+// it must halt anyway (a terminus, finishing up before it leaves, riders a departing carriage can't keep)?
+function needStop(T, i) {
+  const L = T.line, P = L.path, S = P.st[i];
+  if (T.leaving || L.closing) return true;
+  if (!P.loop && (i === 0 || i === P.st.length - 1)) return true;
+  if (T.carOut && T.carOut.length && T.pax.length > capLeft(T)) return true;
+  const nx = nextOf(P, i, T.dir);
+  for (const p of T.pax) if (p.dest === S.shape || alight(p, L, i, nx)) return true;
+  if (T.pax.length < capLeft(T)) for (const p of S.wait) if (boardOK(p, L, i, nx)) return true;
+  return false;
+}
+// Through a stop without stopping: on toward the one after.
+function passBy(T) {
+  const P = T.line.path;
+  T.d = (P.loop && T.dir > 0 && T.tgt === 0) ? 0 : P.stopD[T.tgt];
+  T.at = T.tgt; T.plan = null;
+  if (T.carOut && T.carOut.length) detachCars(T);
+  const nx = nextOf(P, T.at, T.dir);
+  T.dir = nx.dir; T.tgt = nx.j;
+  if (P.loop && T.dir < 0 && T.at === 0) T.d = P.total;
+}
+function arrive(T) {
+  const P = T.line.path;
+  T.d = (P.loop && T.dir > 0 && T.tgt === 0) ? 0 : P.stopD[T.tgt];
+  T.at = T.tgt; T.state = 'dwell'; T.dwT = 0; T.act = .12; T.v = 0; T.plan = null;
+}
+function depart(T) {
+  const P = T.line.path, nx = nextOf(P, T.at, T.dir);
+  T.dir = nx.dir; T.tgt = nx.j; T.state = 'move';
+  if (P.loop && T.dir < 0 && T.at === 0) T.d = P.total;
+}
+function board(T) {
+  const L = T.line, P = L.path, S = P.st[T.at];
+  const bt = S.ix ? BOARD_X : BOARD_T;
+  if (T.leaving || L.closing) {
+    if (T.pax.length) { const p = T.pax.pop(); if (p.dest === S.shape) deliver(S); else S.wait.push(p); T.act += bt; return true; }
+    finishLeave(T); return true;
+  }
+  const nx = nextOf(P, T.at, T.dir);   // nx.dir: the heading it leaves in
+  for (let k = 0; k < T.pax.length; k++) if (T.pax[k].dest === S.shape) { T.pax.splice(k, 1); deliver(S); T.act += bt; return true; }
+  for (let k = 0; k < T.pax.length; k++) if (alight(T.pax[k], L, T.at, nx)) { S.wait.push(T.pax.splice(k, 1)[0]); T.act += bt; return true; }
+  if (T.carOut && T.carOut.length) {
+    // carriages leaving at this stop: riders beyond the room that's left get off here, then they go
+    if (T.pax.length > capLeft(T)) { const p = T.pax.pop(); if (p.dest === S.shape) deliver(S); else S.wait.push(p); T.act += bt; return true; }
+    detachCars(T);
+  }
+  if (T.pax.length < capLeft(T)) for (let k = 0; k < S.wait.length; k++) if (boardOK(S.wait[k], L, T.at, nx)) { T.pax.push(S.wait.splice(k, 1)[0]); T.act += bt; return true; }
+  return false;
+}
+function finishLeave(T) {
+  if (T.carOut) detachCars(T);
+  T.state = 'gone';
+  const i = G.trains.indexOf(T); if (i >= 0) G.trains.splice(i, 1);
+  const old = T.line, lv = T.leaving;
+  if (lv && typeof lv === 'object' && G.lines.includes(lv.line) && valid(lv.line)) {
+    const P2 = lv.line.path; let bi = 0, bd = 1e9;
+    P2.st.forEach((S, k) => { const d = Math.hypot(S.x - lv.x, S.y - lv.y); if (d < bd) { bd = d; bi = k; } });
+    const N = mkTrain(lv.line, bi); N.cars = T.cars; G.trains.push(N);
+  } else { G.inv.trains++; G.inv.cars += T.cars; }
+  if (old.closing && !G.trains.some(t => t.line === old)) removeLine(old);
+  hudDirty = true;
+}
+function deliver(S) {
+  G.score++; sfx('ride');
+  const r = $('#riders'); r.classList.remove('pop'); void r.offsetWidth; r.classList.add('pop');
+}
+
+// ---------- routing ----------
+// Riders plan over states (line, stop, heading): "aboard here, leaving this way". Only headings
+// that trains really run count: a line's trains shuttle both ways; a loop's trains keep theirs.
+function lineDirs(L) {
+  if (!L.loop) return 3;
+  let m = 0; for (const T of G.trains) if (T.line === L && !T.leaving) m |= T.dir > 0 ? 1 : 2;
+  return m || 3;
+}
+const has = (m, d) => (m & (d > 0 ? 1 : 2)) !== 0;
+function stepOf(L, i, d) {
+  const n = L.st.length; let j = i + d;
+  if (L.loop) return [(j + n) % n, d];
+  if (j < 0 || j >= n) { d = -d; j = i + d; }
+  return [j, d];
+}
+function routes() {
+  const sig = G.lines.map(l => l.loop ? lineDirs(l) : 0).join();
+  if (!G.routesDirty && sig === G.dirSig) return;
+  G.routesDirty = false; G.dirSig = sig;
+  const act = G.lines.filter(valid), sid = new Map(), sS = [], at = new Map(), dirs = new Map();
+  act.forEach(L => {
+    const m = lineDirs(L); dirs.set(L, m); sid.set(L, sS.length);
+    L.st.forEach((S, i) => { sS.push(S, S); if (!at.has(S)) at.set(S, []); for (const d of [1, -1]) if (has(m, d)) at.get(S).push([L, i, d]); });
+  });
+  const id = (L, i, d) => sid.get(L) + 2 * i + (d > 0 ? 0 : 1), n = sS.length, radj = Array.from({ length: n }, () => []);
+  for (const L of act) {
+    const m = dirs.get(L);
+    L.st.forEach((S, i) => {
+      const tc = S.ix ? TRANSFER * .5 : TRANSFER;
+      for (const d of [1, -1]) {
+        if (!has(m, d)) continue;
+        const u = id(L, i, d), [j, e] = stepOf(L, i, d);
+        radj[id(L, j, e)].push([u, 1]);                                   // ride on
+        if (has(m, -d)) radj[id(L, i, -d)].push([u, REVERSE]);           // get off, wait for the other way
+        for (const [L2, k, d2] of at.get(S)) if (L2 !== L) radj[id(L2, k, d2)].push([u, tc]);
+      }
+    });
+  }
+  const R = {};
+  for (const X of new Set(G.stations.map(s => s.shape))) {
+    const dist = new Float64Array(n).fill(Infinity), done = new Uint8Array(n);
+    for (let i = 0; i < n; i++) if (sS[i].shape === X) dist[i] = 0;
+    for (let it = 0; it < n; it++) {
+      let u = -1, best = Infinity;
+      for (let i = 0; i < n; i++) if (!done[i] && dist[i] < best) { best = dist[i]; u = i; }
+      if (u < 0) break;
+      done[u] = 1;
+      for (const [v, c] of radj[u]) if (dist[u] + c < dist[v]) dist[v] = dist[u] + c;
+    }
+    R[X] = dist;
+  }
+  G.routes = R; G.rsid = sid; G.rat = at;
+}
+// Trips to X for a rider aboard line L at stop i, leaving heading d (Infinity if L isn't routed).
+function ride(X, L, i, d) {
+  const dist = G.routes && G.routes[X], b = G.rsid && G.rsid.get(L);
+  if (!dist || b === undefined || i < 0 || i >= L.st.length) return Infinity;
+  const [j, e] = stepOf(L, i, d);
+  return 1 + dist[b + 2 * j + (e > 0 ? 0 : 1)];
+}
+// The best a rider waiting at S can do: board whichever line and heading gets them there soonest.
+function bestAt(X, S, skip) {
+  let b = Infinity;
+  for (const [L, i, d] of (G.rat && G.rat.get(S)) || []) if (L !== skip) b = Math.min(b, ride(X, L, i, d));
+  return b;
+}
+function boardOK(p, L, i, nx) {
+  if (L.closing || !nx) return false;
+  const best = bestAt(p.dest, L.st[i]);
+  if (!isFinite(best)) return false;
+  return ride(p.dest, L, i, nx.dir) <= best + 1e-6;
+}
+function alight(p, L, i, nx) {
+  const X = p.dest, S = L.st[i], stay = ride(X, L, i, nx.dir);
+  let alt = (S.ix ? TRANSFER * .5 : TRANSFER) + bestAt(X, S, L);
+  const back = stepOf(L, i, -nx.dir);
+  if (back[0] !== nx.j && has(lineDirs(L), -nx.dir)) alt = Math.min(alt, REVERSE + ride(X, L, i, -nx.dir));
+  return alt < stay - 1e-6;
+}
+
+// ---------- spawning ----------
+function regionF() { return 0.45 + 0.55 * smooth(clamp(G.t / DAY / 63, 0, 1)); }
+// Land inside the play area for region f, split into banks: pieces of land that water separates.
+// Cached per region size; small slivers don't count as a bank.
+function banksFor(f) {
+  const key = Math.round(f * 50) / 50;
+  if (G.banks && G.banks.key === key && G.banks.pw === G.pw && G.banks.ph === G.ph) return G.banks;
+  const M = G.mask, hw = G.pw * key / 2 - 24, hh = G.ph * key / 2 - 20;
+  const i0 = Math.max(0, Math.floor((-hw - M.x0) * M.k)), j0 = Math.max(0, Math.floor((-hh - M.y0) * M.k));
+  const i1 = Math.min(M.w, Math.ceil((hw - M.x0) * M.k)), j1 = Math.min(M.h, Math.ceil((hh - M.y0) * M.k));
+  const w = Math.max(0, i1 - i0), h = Math.max(0, j1 - j0), lab = new Int32Array(w * h).fill(-1), area = [], q = new Int32Array(w * h);
+  const wet = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) wet.set(M.mask.subarray((j0 + y) * M.w + i0, (j0 + y) * M.w + i0 + w), y * w);
+  for (let s = 0; s < w * h; s++) {
+    if (lab[s] >= 0 || wet[s]) continue;
+    const id = area.length; let qh = 0, qt = 0; q[qt++] = s; lab[s] = id;
+    while (qh < qt) {
+      const u = q[qh++], x = u % w;
+      if (x + 1 < w && lab[u + 1] < 0 && !wet[u + 1]) { lab[u + 1] = id; q[qt++] = u + 1; }
+      if (x > 0 && lab[u - 1] < 0 && !wet[u - 1]) { lab[u - 1] = id; q[qt++] = u - 1; }
+      if (u + w < w * h && lab[u + w] < 0 && !wet[u + w]) { lab[u + w] = id; q[qt++] = u + w; }
+      if (u >= w && lab[u - w] < 0 && !wet[u - w]) { lab[u - w] = id; q[qt++] = u - w; }
+    }
+    area.push(qt);
+  }
+  const total = area.reduce((a, b) => a + b, 0), big = area.map((a, i) => i).filter(i => area[i] >= total * .04);
+  G.banks = { key, pw: G.pw, ph: G.ph, i0, j0, w, h, lab, area, big, total: big.reduce((a, i) => a + area[i], 0) };
+  return G.banks;
+}
+function bankOf(B, x, y) {
+  const M = G.mask, i = Math.floor((x - M.x0) * M.k) - B.i0, j = Math.floor((y - M.y0) * M.k) - B.j0;
+  return i < 0 || j < 0 || i >= B.w || j >= B.h ? -1 : B.lab[j * B.w + i];
+}
+// Which bank the next station goes on: each bank gets stations in proportion to its land, so
+// rivers and harbours sit inside the network rather than at its edge.
+function pickBank(f) {
+  const B = banksFor(f);
+  if (B.big.length < 2) return -1;
+  const n = B.big.map(() => 0); let N = 0;
+  for (const S of G.stations) { const k = B.big.indexOf(bankOf(B, S.x, S.y)); if (k >= 0) { n[k]++; N++; } }
+  const share = B.big.map(i => B.area[i] / B.total), need = share.map((s, k) => s * (N + 1) - n[k]);
+  const short = need.map((v, k) => v >= .6 ? v : 0), w = short.some(v => v > 0) ? short : share;
+  let r = Math.random() * w.reduce((a, b) => a + b, 0), k = 0;
+  while (r > w[k] && k < w.length - 1) { r -= w[k]; k++; }
+  return B.big[k];
+}
+function findSpot(f, bank = -1) {
+  const hw = G.pw * f / 2 - 24, hh = G.ph * f / 2 - 20, B = bank >= 0 ? banksFor(f) : null;
+  let best = null, bs = -1e9;
+  for (let k = 0, tries = 0; k < 80 && tries < (B ? 4000 : 80); tries++) {
+    const x = rnd(-hw, hw), y = rnd(-hh, hh);
+    if (B && bankOf(B, x, y) !== bank) continue;
+    k++;
+    if (nearWater(x, y, 15)) continue;
+    let nd = 1e9; for (const S of G.stations) nd = Math.min(nd, Math.hypot(S.x - x, S.y - y));
+    if (nd < 62) continue;
+    const sc = (G.stations.length ? -Math.abs(nd - 115) : 0) + Math.random() * 70;
+    if (sc > bs) { bs = sc; best = { x, y }; }
+  }
+  return best;
+}
+function pickShape() {
+  const days = G.t / DAY, sp = G.R.special;
+  const capN = days < 8 ? 0 : Math.min(sp.length, 1 + Math.floor((days - 8) / 12));
+  if (G.specialsPlaced < capN && Math.random() < .35) return sp[G.specialsPlaced++];
+  if (days > 50 && G.specialsPlaced && Math.random() < .04) return sp[Math.floor(Math.random() * G.specialsPlaced)];
+  const r = Math.random();
+  return r < .56 ? 'circle' : r < .86 ? 'triangle' : 'square';
+}
+function addStation(shape, f) {
+  const rf = f ?? regionF();
+  let spot = findSpot(rf, pickBank(rf));
+  if (!spot) spot = findSpot(rf);
+  if (!spot && f) spot = findSpot(Math.min(1, f + .2));
+  if (!spot) return null;
+  const S = { id: G.nid++, x: spot.x, y: spot.y, shape, wait: [], oc: 0, ix: false, born: G.t, pt: rnd(3, 8) };
+  G.stations.push(S); G.routesDirty = true; if (G.t > 0) sfx('station', shape); return S;
+}
+function spawnPax(S) {
+  const shapes = [...new Set(G.stations.map(s => s.shape))].filter(x => x !== S.shape);
+  if (!shapes.length) return;
+  const w = shapes.map(x => COMMON.includes(x) ? 1 : .6);
+  let r = Math.random() * w.reduce((a, b) => a + b), i = 0;
+  while (r > w[i] && i < w.length - 1) { r -= w[i]; i++; }
+  S.wait.push({ dest: shapes[i] });
+}
+function spawnTick(dt) {
+  const days = G.t / DAY;
+  G.nextStation -= dt;
+  if (G.nextStation <= 0) { addStation(pickShape()); G.nextStation = rnd(.8, 1.2) * lerp(30, 19, clamp(days / 70, 0, 1)) / G.R.spawn; }
+  const mean = lerp(26, 11, clamp(days / 84, 0, 1)) / G.R.spawn;
+  for (const S of G.stations) { S.pt -= dt; if (S.pt <= 0) { spawnPax(S); S.pt = expo(mean) + 1.5; } }
+}
+function crowd(dt) {
+  for (const S of G.stations) {
+    const c = S.ix ? CAP_X : CAP;
+    if (S.wait.length > c) { if (S.oc === 0 || (S.oc < .5 && S.oc + dt / FAIL_T >= .5)) { sfx('warn'); G.fx.push({ x: S.x, y: S.y, t: G.t }); } S.oc += dt / FAIL_T; } else S.oc = Math.max(0, S.oc - dt / (FAIL_T * .75));
+    if (S.oc >= 1) { if (G.relaxed) S.oc = 1; else { gameOver(S); return; } }
+  }
+}
+
+// ---------- game flow ----------
+function startCity(id) {
+  const m = MAPS.find(x => x.id === id); if (!m) return;
+  prepMap(m); COLORS = PALETTES[m.id] || PALETTES.london;
+  G = { m, R: RULES[m.id] || RULES.london, relaxed: store.get('mode') === 'relaxed', t: 0, day: 0, speed: 1, lastSpeed: 1, over: null, modal: null, paused: false,
+    stations: [], lines: [], trains: [], score: 0, nid: 1, fx: [], linesOwned: 0, inv: {}, crossTotal: 0,
+    nextStation: 22, routes: null, routesDirty: true, specialsPlaced: 0, segCache: new Map(), mask: null };
+  G.linesOwned = G.R.lines; G.inv = { trains: G.R.trains, cars: 0, ix: 0 }; G.crossTotal = G.R.cross;
+  const tall = innerHeight > innerWidth * 1.15; G.pw = tall ? 900 : PW; G.ph = tall ? 1400 : PH;
+  G.mask = buildMask(m);
+  for (const sh of shuffle(COMMON.slice())) addStation(sh, .3);
+  drag = null; cam.ready = false; hudDirty = true;
+  $('#menu').hidden = true; $('#hud').hidden = false; closeVeil();
+  $('#cityName').textContent = m.name;
+  setSpeed(1);
+}
+function snapshot() {
+  if (!G || G.over) return null;
+  const live = l => !l.closing && l.st.length >= (l.loop ? 3 : 2);
+  const inv = { ...G.inv }, pend = T => T.carOut ? T.carOut.length : 0, inc = new Map();
+  for (const T of G.trains) for (const to of T.carOut || []) {
+    if (to && G.trains.includes(to) && !to.leaving && live(to.line)) inc.set(to, (inc.get(to) || 0) + 1); else inv.cars++;
+  }
+  // a train finishing up on a deleted line but promised to a new one is saved as already there
+  const promised = T => !live(T.line) && !!T.leaving && typeof T.leaving === 'object' && G.lines.includes(T.leaving.line) && live(T.leaving.line);
+  for (const T of G.trains) if ((!live(T.line) && !promised(T)) || T.leaving === 'stock') { inv.trains++; inv.cars += T.cars - pend(T) + (inc.get(T) || 0); }
+  const arrived = G.trains.filter(promised).map(T => {
+    const L2 = T.leaving.line, P2 = L2.path; let bi = 0, bd = 1e9;
+    P2.st.forEach((S, k) => { const d = Math.hypot(S.x - T.leaving.x, S.y - T.leaving.y); if (d < bd) { bd = d; bi = k; } });
+    return { line: L2.id, d: P2.stopD[bi], dir: (!P2.loop && bi === P2.st.length - 1) ? -1 : 1, v: 0, state: 'dwell', at: bi, tgt: bi, dwT: 0, act: .2, cars: T.cars - pend(T) + (inc.get(T) || 0), pax: [], to: null };
+  });
+  return { v: 1, map: G.m.id, relaxed: G.relaxed, pw: G.pw, ph: G.ph, t: G.t, day: G.day, speed: G.speed, lastSpeed: G.lastSpeed, score: G.score, nid: G.nid, linesOwned: G.linesOwned, inv,
+    crossTotal: G.crossTotal, nextStation: G.nextStation, specialsPlaced: G.specialsPlaced, modal: G.modal,
+    stations: G.stations.map(s => ({ id: s.id, x: s.x, y: s.y, shape: s.shape, wait: s.wait.map(p => p.dest), oc: s.oc, ix: s.ix, born: s.born, pt: s.pt })),
+    lines: G.lines.filter(live).map(l => ({ id: l.id, ci: l.ci, st: l.st.map(x => x.id), loop: l.loop, flips: [...l.flips].map(([k, v]) => [k, +v]), keep: [...(l.keep || [])] })),
+    trains: G.trains.filter(t => live(t.line) && t.leaving !== 'stock').map(t => ({ line: t.line.id, d: t.d, dir: t.dir, v: t.v, state: t.state, at: t.at, tgt: t.tgt, dwT: t.dwT, act: t.act, cars: t.cars - pend(t) + (inc.get(t) || 0), pax: t.pax.map(p => p.dest), to: t.leaving && t.leaving.line ? { line: t.leaving.line.id, x: t.leaving.x, y: t.leaving.y } : null })).concat(arrived) };
+}
+function restore(d) {
+  if (!d || d.v !== 1) return false;
+  const m = MAPS.find(x => x.id === d.map); if (!m) return false;
+  startCity(d.map);
+  Object.assign(G, { relaxed: !!d.relaxed, pw: d.pw || PW, ph: d.ph || PH, t: d.t, day: d.day, score: d.score, nid: d.nid, linesOwned: d.linesOwned, inv: { ...d.inv }, crossTotal: d.crossTotal, nextStation: d.nextStation, specialsPlaced: d.specialsPlaced, lastSpeed: d.lastSpeed || 1 });
+  G.stations = d.stations.map(s => ({ ...s, wait: s.wait.map(x => ({ dest: x })) }));
+  const byId = new Map(G.stations.map(s => [s.id, s]));
+  G.lines = d.lines.map(l => ({ id: l.id, ci: l.ci, st: l.st.map(i => byId.get(i)).filter(Boolean), loop: l.loop, flips: new Map((l.flips || []).map(f => Array.isArray(f) ? [f[0], +f[1]] : [f, 1])), keep: new Map(l.keep || []), shapeAt: new Map(), segs: [], hd: [], path: null, closing: false, sig: '' }));
+  G.trains = []; rebuildAll();
+  const lineById = new Map(G.lines.map(l => [l.id, l]));
+  for (const t of d.trains) {
+    const L = lineById.get(t.line); if (!L || !L.path) { G.inv.trains++; G.inv.cars += t.cars; continue; }
+    const n = L.path.st.length;
+    G.trains.push({ id: G.nid++, line: L, d: clamp(t.d, 0, L.path.total), dir: t.dir, v: t.v, state: t.state, at: clamp(t.at, 0, n - 1), tgt: clamp(t.tgt, 0, n - 1), dwT: t.dwT, act: t.act, cars: t.cars,
+      pax: t.pax.map(x => ({ dest: x })), vis: { x: 0, y: 0 }, leaving: t.to && lineById.get(t.to.line) ? { line: lineById.get(t.to.line), x: t.to.x, y: t.to.y } : null });
+  }
+  G.routesDirty = true; hudDirty = true; cam.ready = false;
+  setSpeed(d.speed || 0);
+  if (d.modal) { G.modal = d.modal; showWeek(); }
+  return true;
+}
+function autosave() { const s = snapshot(); if (s) store.set('save', s); }
+function toMenu() { autosave(); G = null; drag = null; closeVeil(); $('#hud').hidden = true; $('#menu').hidden = false; buildMenu(); }
+function setSpeed(s) {
+  if (!G) return;
+  G.speed = s; if (s) G.lastSpeed = s;
+  ['sp0', 'sp1', 'sp2'].forEach((id, i) => $('#' + id).setAttribute('aria-pressed', String(i === s)));
+}
+function weekEnd() {
+  G.inv.trains++;
+  const opts = ['carriage', 'interchange', 'cross'];
+  if (G.linesOwned < MAX_LINES) opts.push('line', 'line');
+  const pick = []; for (const o of shuffle(opts)) if (!pick.includes(o)) pick.push(o);
+  G.modal = { week: G.day / 7, choices: pick.slice(0, 2) };
+  hudDirty = true; showWeek(); sfx('week');
+}
+const LABEL = { line: 'New line', carriage: 'Carriage', interchange: 'Interchange', cross: '' };
+const DESC = { line: 'One more colour to draw with.', carriage: 'Six more seats on any train.', interchange: 'A station that holds 18 and swaps riders fast.', cross: '' };
+function choiceIcon(c) {
+  if (c === 'line') return `<svg viewBox="0 0 56 40"><path d="M6 30h18l12-12h14" fill="none" stroke="${COLORS[Math.min(G.linesOwned, MAX_LINES - 1)]}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  if (c === 'carriage') return `<svg viewBox="0 0 56 40"><rect x="4" y="13" width="22" height="14" rx="3" fill="${INK}"/><rect x="30" y="13" width="22" height="14" rx="3" fill="none" stroke="${INK}" stroke-width="2.5" stroke-dasharray="4 3"/></svg>`;
+  if (c === 'interchange') return `<svg viewBox="0 0 56 40"><circle cx="28" cy="20" r="16" fill="#fff" stroke="${INK}" stroke-width="3"/><circle cx="28" cy="20" r="8" fill="${INK}"/></svg>`;
+  return crossIcon(56, 40);
+}
+function crossIcon(w, h) {
+  return G.m.cross === 'bridge'
+    ? `<svg viewBox="0 0 56 40" width="${w}" height="${h}"><path d="M4 28h48" stroke="${INK}" stroke-width="4" stroke-linecap="round"/><path d="M8 28q20-22 40 0" fill="none" stroke="${INK}" stroke-width="3"/><path d="M4 34q6-3 12 0t12 0 12 0 12 0" fill="none" stroke="${SHORE}" stroke-width="2.5"/></svg>`
+    : `<svg viewBox="0 0 56 40" width="${w}" height="${h}"><path d="M10 34V22a18 18 0 0 1 36 0v12" fill="none" stroke="${INK}" stroke-width="4"/><path d="M18 34V24a10 10 0 0 1 20 0v10" fill="none" stroke="${INK}" stroke-width="2.5"/></svg>`;
+}
+function showWeek() {
+  const n = G.modal.week, cr = G.m.cross;
+  LABEL.cross = `2 ${cr}s`; DESC.cross = `Cross the water two more times.`;
+  openVeil(`<h2>Week ${n} done</h2><p>A new train is ready. Pick one more upgrade:</p>
+    <div class="choices">${G.modal.choices.map(c => `<button class="choice" data-c="${c}">${choiceIcon(c)}<b>${LABEL[c]}</b><span>${DESC[c]}</span></button>`).join('')}</div>`);
+  document.querySelectorAll('.choice').forEach(b => b.addEventListener('click', () => {
+    const c = b.dataset.c;
+    if (c === 'line') G.linesOwned = Math.min(MAX_LINES, G.linesOwned + 1);
+    else if (c === 'carriage') G.inv.cars++;
+    else if (c === 'interchange') G.inv.ix++;
+    else G.crossTotal += 2;
+    G.modal = null; hudDirty = true; closeVeil();
+  }));
+  const f = document.querySelector('.choice'); if (f) f.focus();
+}
+function gameOver(S) {
+  G.over = { S, at: performance.now() }; sfx('over');
+  store.set('save', null);
+  const bk = 'best.' + G.m.id + (G.relaxed ? '.relaxed' : ''), prev = store.get(bk);
+  const rec = { score: G.score, days: Math.floor(G.t / DAY) };
+  const isBest = !prev || G.score > prev.score;
+  if (isBest) store.set(bk, rec);
+  setTimeout(() => {
+    if (!G || !G.over) return;
+    const d = Math.floor(G.t / DAY), wk = Math.floor(d / 7), dd = d % 7;
+    openVeil(`<h2>A station overflowed</h2><p>Riders waited too long and ${G.m.name}'s network shut down.</p>
+      <div class="stat">${G.score}</div><p>riders carried in ${wk} week${wk === 1 ? '' : 's'} and ${dd} day${dd === 1 ? '' : 's'}${isBest ? ', a new best for ' + G.m.name : prev ? ' (best ' + prev.score + ')' : ''}.
+      ${G.stations.length} stations, ${G.lines.filter(l => !l.closing).length} lines, ${G.trains.length + G.inv.trains} trains.</p>
+      <div class="row"><button class="btn pri" id="again">Play again</button><button class="btn" id="toCities">Choose city</button></div>`);
+    $('#again').onclick = () => startCity(G.m.id);
+    $('#toCities').onclick = toMenu;
+    $('#again').focus();
+  }, 1600);
+}
+function pauseMenu() {
+  if (!G || G.over || G.modal) return;
+  G.paused = true;
+  openVeil(`<h2>Paused</h2><p>${G.m.name}${G.relaxed ? ' (relaxed)' : ''}, ${G.score} riders so far.</p>
+    <div class="row"><button class="btn pri" id="resume">Resume</button><button class="btn" id="restart">Restart</button><button class="btn" id="toCities">Choose city</button></div>
+    <details class="ctl"><summary>Controls</summary><ul>${document.querySelector('.how ul').innerHTML}</ul></details>`);
+  $('#resume').onclick = () => { G.paused = false; closeVeil(); };
+  $('#restart').onclick = () => startCity(G.m.id);
+  $('#toCities').onclick = toMenu;
+  $('#resume').focus();
+}
+function openVeil(html) { $('#card').innerHTML = html; $('#veil').hidden = false; }
+function closeVeil() { $('#veil').hidden = true; $('#card').innerHTML = ''; }
+
+// ---------- simulation ----------
+function tick(dt) {
+  G.t += dt;
+  const day = Math.floor(G.t / DAY);
+  if (day > G.day) { G.day = day; if (day % 7 === 0) weekEnd(); }
+  spawnTick(dt);
+  routes();
+  for (const T of G.trains.slice()) if (T.state !== 'gone') updTrain(T, dt);
+  crowd(dt);
+}
+
+// ---------- camera ----------
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+}
+function camGoal() {
+  const f = regionF(), narrow = W < 640, top = narrow ? 70 : 80, bot = narrow ? 124 : 84, side = 14;
+  const aw = Math.max(100, W - side * 2), ah = Math.max(100, H - top - bot);
+  return { s: Math.min(aw / (G.pw * f + 30), ah / (G.ph * f + 30)), ox: W / 2, oy: top + ah / 2 };
+}
+function updCam(dt) {
+  const g = camGoal();
+  if (G.over) { const S = G.over.S, s2 = g.s * 1.35; g.ox = g.ox - S.x * s2 * .6; g.oy = g.oy - S.y * s2 * .6; g.s = s2; }
+  if (!cam.ready) { Object.assign(cam, g); cam.ready = true; return; }
+  const k = 1 - Math.exp(-dt * 2.5);
+  cam.s += (g.s - cam.s) * k; cam.ox += (g.ox - cam.ox) * k; cam.oy += (g.oy - cam.oy) * k;
+}
+const toWorld = (sx, sy) => ({ x: (sx - cam.ox) / cam.s, y: (sy - cam.oy) / cam.s });
+
+// ---------- picking ----------
+function stationAt(p, extra = 0) {
+  let best = null, bd = ST_R + px(7) + extra;
+  for (const S of G.stations) { const d = Math.hypot(S.x - p.x, S.y - p.y); if (d < bd) { bd = d; best = S; } }
+  return best;
+}
+const trainAt = (p, slack = 4) => { const h = trainCarAt(p, slack); return h ? h.T : null; };
+function trainCarAt(p, slack = 4) {
+  // hit-test against each car's rotated body, with a few pixels of slack; c = 0 is the lead car
+  let best = null, bd = 1e9;
+  for (const T of G.trains) {
+    const P = T.line.path; if (!P) continue;
+    for (let c = 0; c <= T.cars; c++) {
+      let d = T.d - T.dir * c * (TLEN + 3);
+      if (P.loop) d = ((d % P.total) + P.total) % P.total;
+      const q = pointAt(P, d), x = q.x + T.vis.x, y = q.y + T.vis.y, dx = p.x - x, dy = p.y - y;
+      const u = Math.abs(dx * q.tx + dy * q.ty) - TLEN / 2, v = Math.abs(-dx * q.ty + dy * q.tx) - TWID / 2;
+      const out = Math.hypot(Math.max(0, u), Math.max(0, v));
+      if (out <= px(slack) && out < bd) { bd = out; best = { T, c }; }
+    }
+  }
+  return best;
+}
+function segAt(p) {
+  let best = null, bd = LW / 2 + px(9);
+  for (const L of G.lines) { if (!valid(L)) continue; for (const s of L.segs) { const d = distPoly(p, s.pts); if (d < bd) { bd = d; best = { L, a: s.a, b: s.b }; } } }
+  return best;
+}
+function handleAt(p) {
+  for (const L of G.lines) if (valid(L)) for (const h of L.hd) if (Math.hypot(p.x - h.tx, p.y - h.ty) < 10 + px(9) || distSeg(p.x, p.y, h.x + h.ux * ST_R, h.y + h.uy * ST_R, h.tx, h.ty) < 5 + px(6)) return { L, end: h.end };
+  return null;
+}
+// A train finishing its last trip on its way back to stock: a new line can claim it instead.
+const headingHome = T => T.leaving === 'stock' || (!!T.leaving && typeof T.leaving === 'object' && (!G.lines.includes(T.leaving.line) || T.leaving.line.closing));
+const lastTrain = T => !T.line.closing && G.trains.filter(t => t.line === T.line && !t.leaving).length <= 1;
+function pick(p) {
+  const h = handleAt(p); if (h) return { kind: 'handle', ...h };
+  let S = null; for (const s of G.stations) if (Math.hypot(s.x - p.x, s.y - p.y) <= ST_R) S = s;
+  if (S) return { kind: 'station', S };
+  const hit = trainCarAt(p);
+  if (hit && !hit.T.leaving) {
+    // a carriage comes off on its own; the lead car moves the whole train
+    const T = hit.T;
+    if (hit.c >= 1 && T.cars > (T.carOut ? T.carOut.length : 0)) return { kind: 'car', T };
+    return { kind: lastTrain(T) ? 'lone' : 'train', T };
+  }
+  S = stationAt(p); if (S) return { kind: 'station', S };
+  const sg = segAt(p); if (sg) return { kind: 'seg', ...sg };
+  return null;
+}
+
+// ---------- editing ----------
+function startDrag(p) {
+  const h = pick(p);
+  if (!h) return;
+  if (h.kind === 'handle') drag = h.end === 'loop' ? { kind: 'tee', L: h.L, start: p, hover: stationAt(p), p } : { kind: 'extend', L: h.L, end: h.end, hover: stationAt(p), p };
+  else if (h.kind === 'station') {
+    if (freeColor() < 0) { toast('All lines are in use. Drag a line’s end to extend it.'); return; }
+    if (G.inv.trains <= 0 && !G.trains.some(headingHome)) { toast('No spare trains: a new line needs one'); flashItem('train'); return; }
+    drag = { kind: 'new', S: h.S, ci: freeColor(), hover: h.S, p };
+  } else if (h.kind === 'train') drag = { kind: 'train', T: h.T, p };
+  else if (h.kind === 'lone') drag = { kind: 'lone', start: p, p };
+  else if (h.kind === 'car') drag = { kind: 'car', T: h.T, start: p, p };
+  else if (h.kind === 'seg') drag = { kind: 'seg', L: h.L, a: h.a, b: h.b, changed: false, moved: false, start: p, hover: null, p };
+}
+const endStation = (L, end) => end === 'tail' ? L.st[L.st.length - 1] : L.st[0];
+// The station under the pointer during a drag. Edits happen on entering a station; once entered it
+// stays "under" until the pointer is clearly clear of it, so jitter at its edge can't toggle it.
+function hoverAt(d, p) {
+  const S = stationAt(p);
+  if (S || !d.hover) return S;
+  return Math.hypot(p.x - d.hover.x, p.y - d.hover.y) < ST_R + px(15) ? d.hover : null;
+}
+function moveDrag(p) {
+  drag.p = p;
+  const d = drag;
+  if (d.kind === 'new') {
+    const S2 = hoverAt(d, p);
+    if (S2 === d.hover) return;
+    d.hover = S2;
+    if (S2 && S2 !== d.S) {
+      if (!crossOK(null, [d.S, S2], false, new Map())) { noCross(S2); return; }
+      const L = newLine([d.S, S2]);
+      if (L) drag = { kind: 'extend', L, end: 'tail', hover: S2, p, fresh: true };
+    }
+  } else if (d.kind === 'extend') {
+    const S2 = hoverAt(d, p);
+    if (S2 === d.hover) return;
+    d.hover = S2;
+    if (!S2) return;
+    const L = d.L, st = L.st, tail = d.end === 'tail', endS = endStation(L, d.end);
+    if (S2 === endS) {                                 // back over the stop this end hangs from: drop it
+      if (st.length > 1) { if (tail) st.pop(); else st.shift(); rebuildAll(); }
+      return;
+    }
+    const other = tail ? st[0] : st[st.length - 1];
+    if (S2 === other && st.length >= 3) {
+      if (!crossOK(L, st, true)) { noCross(S2); return; }
+      L.loop = true; if (!tail) st.reverse();
+      rebuildAll(); if (d.fresh && !firstTrain(L)) closeLine(L);
+      drag = { kind: 'done' }; return;
+    }
+    if (st.includes(S2)) return;
+    const next = tail ? [...st, S2] : [S2, ...st];
+    if (!crossOK(L, next, false)) { noCross(S2); return; }
+    if (tail) st.push(S2); else st.unshift(S2);
+    rebuildAll();
+  } else if (d.kind === 'tee') {
+    // A loop's T: the link on the side you pull toward lets go of the station and becomes a loose end.
+    const vx = p.x - d.start.x, vy = p.y - d.start.y;
+    if (Math.hypot(vx, vy) < px(10)) return;
+    const L = d.L, st = L.st, h = L.hd.find(x => x.end === 'loop');
+    if (!L.loop || !h) { drag = { kind: 'done' }; return; }
+    const A = st[0], toNext = vx * (h.u1[0] - h.u2[0]) + vy * (h.u1[1] - h.u2[1]) > 0;
+    L.loop = false;
+    if (toNext) st.push(st.shift());                   // A–st[1] lets go: [st1 … A], loose at the head
+    rebuildAll();
+    drag = { kind: 'extend', L, end: toNext ? 'head' : 'tail', hover: Math.hypot(p.x - A.x, p.y - A.y) < ST_R + px(15) ? A : stationAt(p), p };
+    moveDrag(p);
+  } else if (d.kind === 'lone') {
+    if (!d.warned && Math.hypot(p.x - d.start.x, p.y - d.start.y) > px(6)) { d.warned = true; toast('A line keeps at least one train'); }
+  } else if (d.kind === 'seg') {
+    if (!d.moved && Math.hypot(p.x - d.start.x, p.y - d.start.y) > px(6)) d.moved = true;
+    if (!d.moved) return;
+    const S2 = hoverAt(d, p);
+    if (S2 === d.hover) return;
+    d.hover = S2;
+    if (S2) segHover(S2);
+  }
+}
+// Dragging link a–b (b follows a along the line) onto a station.
+function segHover(S2) {
+  const d = drag, L = d.L, st = L.st, n = st.length;
+  const ia = st.indexOf(d.a), ib = st.indexOf(d.b);
+  if (ia < 0 || ib < 0) { drag = { kind: 'done' }; return; }
+  if (S2 === d.a || S2 === d.b) {
+    // Over a stop the held link is attached to: that stop comes off.
+    const loose = end => { rebuildAll(); drag = { kind: 'extend', L, end, hover: S2, p: d.p }; };
+    if (L.loop) {
+      if ((ia === n - 1 && ib === 0 && S2 === d.b) || n <= 3) {
+        // the link lets go of S2 and the loop opens there; keep dragging the loose end
+        if (ib > 0) st.push(...st.splice(0, ib));      // rotate so b leads and a trails
+        L.loop = false; loose(S2 === d.b ? 'tail' : 'head'); return;
+      }
+    } else if (S2 === st[0] || S2 === st[n - 1]) {
+      // a terminus: the link lets go of it and becomes the line's loose end
+      const head = S2 === st[0];
+      if (head) st.shift(); else st.pop();
+      loose(head ? 'head' : 'tail'); return;
+    }
+    // a stop in the middle: it drops out and the line closes up around it
+    const i = st.indexOf(S2), next = st.filter(s => s !== S2);
+    if (!crossOK(L, next, L.loop)) { noCross(); return; }
+    st.splice(i, 1);
+    const m = st.length;
+    if (S2 === d.b) { const ja = st.indexOf(d.a); d.b = st[(ja + 1) % m]; }
+    else { const jb = st.indexOf(d.b); d.a = st[(jb - 1 + m) % m]; }
+    d.changed = true; rebuildAll(); return;
+  }
+  if (st.includes(S2)) return;
+  const next = st.slice(); next.splice(ia + 1, 0, S2);
+  if (!crossOK(L, next, L.loop)) { noCross(S2); return; }
+  st.splice(ia + 1, 0, S2);
+  d.a = S2; d.changed = true; rebuildAll();
+}
+// A new line comes with a train from stock.
+function firstTrain(L) {
+  if (!L.path) return false;
+  if (G.inv.trains > 0) { G.trains.push(mkTrain(L, 0)); G.inv.trains--; hudDirty = true; return true; }
+  // none in stock: claim one that's finishing its last trip; it joins this line when that trip is done
+  const T = G.trains.find(headingHome);
+  if (!T) return false;
+  T.leaving = { line: L, x: L.st[0].x, y: L.st[0].y };
+  toast('Its train joins once it finishes its last trip');
+  hudDirty = true; return true;
+}
+function endDrag(p) {
+  const d = drag; drag = null;
+  if (!d) return;
+  if (d.kind === 'extend') {
+    const L = d.L;
+    if (L.st.length < 2) closeLine(L);
+    else if (d.fresh && !firstTrain(L)) closeLine(L);
+  } else if (d.kind === 'seg') {
+    if (!d.changed && d.L.st.includes(d.a) && d.L.st.includes(d.b)) {
+      // flip the bend: ask for the other shape; neighbours adapt if they must
+      const L = d.L, k = pairKey(d.a, d.b), sh = L.shapeAt.get(k);
+      if (!sh || !shapesOf(d.a, d.b).oneBend) return;   // dead straight: nothing to flip
+      const had = L.flips.has(k), was = L.flips.get(k);
+      L.flips.set(k, sh.cls ^ 1);
+      const r = solveAll().res.get(L), now = r && r.links.find(x => x.k === k);
+      if (!now || now.s.cls === sh.cls) {
+        if (had) L.flips.set(k, was); else L.flips.delete(k);
+        sfx('no'); toast('This link can’t bend the other way here'); return;
+      }
+      rebuildAll();
+    }
+  } else if (d.kind === 'train') {
+    const T = d.T, sg = segAt(p);
+    if (Math.hypot(p.x - d.T._x, p.y - d.T._y) < px(8) && !sg) return;
+    if (sg && sg.L !== T.line) T.leaving = { line: sg.L, x: p.x, y: p.y };
+    else if (!sg) T.leaving = 'stock';
+    hudDirty = true;
+  } else if (d.kind === 'car') {
+    // Onto a train or a line: it joins that train (or the line's train with the fewest carriages).
+    // Anywhere else: back to stock. It uncouples at the train's next stop.
+    const T = d.T;
+    if (!G.trains.includes(T) || T.leaving || T.cars <= (T.carOut ? T.carOut.length : 0)) return;
+    if (Math.hypot(p.x - d.start.x, p.y - d.start.y) < px(8)) return;
+    let to = trainAt(p, 12);
+    if (!to) { const sg = segAt(p); if (sg) to = G.trains.filter(t => t.line === sg.L && t !== T && !t.leaving).sort((a, b) => a.cars - b.cars)[0] || T; }
+    if (to === T || (to && to.leaving)) return;
+    (T.carOut = T.carOut || []).push(to || null);
+    sfx('line'); hudDirty = true;
+  } else if (d.kind === 'item') {
+    if (d.what === 'train' && G.inv.trains > 0) {
+      const sg = segAt(p); if (sg) { addTrainAt(sg.L, p); G.inv.trains--; }
+    } else if (d.what === 'cars' && G.inv.cars > 0) {
+      let T = trainAt(p, 12);
+      if (!T) { const sg = segAt(p); if (sg) T = G.trains.filter(t => t.line === sg.L && !t.leaving).sort((a, b) => a.cars - b.cars)[0]; }
+      if (T && !T.leaving) { T.cars++; G.inv.cars--; } else toast('Drop a carriage on a train');
+    } else if (d.what === 'ix' && G.inv.ix > 0) {
+      const S = stationAt(p, 6);
+      if (S && !S.ix) { S.ix = true; G.inv.ix--; G.routesDirty = true; }
+    }
+    hudDirty = true;
+  }
+}
+
+// ---------- input ----------
+function evPoint(e) { const r = cv.getBoundingClientRect(); return toWorld(e.clientX - r.left, e.clientY - r.top); }
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('pointerdown', e => {
+  touch = e.pointerType === 'touch';
+  if (!G || G.over || G.modal || G.paused || drag) return;
+  if (e.button !== undefined && e.button !== 0) return;
+  const p = evPoint(e);
+  startDrag(p);
+  if (drag) {
+    cv.setPointerCapture(e.pointerId);
+    if (drag.kind === 'train') { const q = trainPos(drag.T); drag.T._x = q.x; drag.T._y = q.y; }
+    cv.style.cursor = 'grabbing';
+  }
+});
+cv.addEventListener('pointermove', e => {
+  if (!G) return;
+  const p = evPoint(e);
+  if (drag && drag.kind !== 'item') {
+    // Walk the pointer's path in small steps, so a fast flick (or merged pointer events on a busy
+    // machine) can't jump over a station without it being picked up or dropped.
+    const q = drag.p || p, n = Math.min(200, Math.ceil(Math.hypot(p.x - q.x, p.y - q.y) / px(4)));
+    for (let i = 1; i <= n && drag && drag.kind !== 'done'; i++) moveDrag(i === n ? p : { x: q.x + (p.x - q.x) * i / n, y: q.y + (p.y - q.y) * i / n });
+    return;
+  }
+  if (drag) return;
+  const h = G.over || G.modal ? null : pick(p);
+  cv.style.cursor = !h || h.kind === 'lone' ? 'default' : h.kind === 'station' ? 'pointer' : 'grab';
+});
+const up = e => { if (drag && drag.kind !== 'item') { const p = evPoint(e); if (drag.kind === 'done') drag = null; else endDrag(p); cv.style.cursor = 'default'; } };
+cv.addEventListener('pointerup', up);
+cv.addEventListener('pointercancel', up);
+$('#inv').addEventListener('pointerdown', e => {
+  const b = e.target.closest('.item');
+  if (!b || !G || G.over || G.modal || G.paused || drag) return;
+  const k = b.dataset.k;
+  if (k === 'cross') return;
+  if ((k === 'train' && G.inv.trains <= 0) || (k === 'cars' && G.inv.cars <= 0) || (k === 'ix' && G.inv.ix <= 0)) return;
+  e.preventDefault();
+  drag = { kind: 'item', what: k, p: evPoint(e) };
+  const mv = ev => { if (drag && drag.kind === 'item') drag.p = evPoint(ev); };
+  const end = ev => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end); if (drag && drag.kind === 'item') endDrag(evPoint(ev)); };
+  window.addEventListener('pointermove', mv); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+});
+$('#sp0').onclick = () => setSpeed(0);
+$('#sp1').onclick = () => setSpeed(1);
+$('#sp2').onclick = () => setSpeed(2);
+$('#menuBtn').onclick = pauseMenu;
+function soundUI() { const b = $('#sndBtn'); b.setAttribute('aria-pressed', String(SND.on)); b.setAttribute('aria-label', SND.on ? 'Sound on' : 'Sound off'); b.classList.toggle('off', !SND.on); }
+$('#sndBtn').onclick = () => { SND.on = !SND.on; store.set('sound', SND.on); soundUI(); sfx('line'); };
+soundUI();
+window.addEventListener('keydown', e => {
+  if (!G) return;
+  if (e.code === 'Space' && !G.modal && !G.over && !G.paused) { e.preventDefault(); setSpeed(G.speed ? 0 : G.lastSpeed || 1); }
+  else if ((e.key === '1' || e.key === '2') && !G.modal && !G.over && !G.paused) setSpeed(+e.key);
+  else if (e.key === 'Escape') { if (G.paused) { G.paused = false; closeVeil(); } else pauseMenu(); }
+});
+window.addEventListener('resize', resize);
+
+// ---------- HUD ----------
+let toastT = 0;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 1900); }
+function flashItem(k) { const b = document.querySelector(`.item[data-k="${k}"]`); if (b) { b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); } }
+const ICON = {
+  train: `<svg width="30" height="20" viewBox="0 0 30 20"><rect x="2" y="4" width="26" height="12" rx="3" fill="${INK}"/><circle cx="8.5" cy="10" r="2.3" fill="#fff"/><rect x="12.8" y="7.8" width="4.4" height="4.4" fill="#fff"/><path d="M21.5 7.4l2.6 4.7h-5.2z" fill="#fff"/></svg>`,
+  cars: `<svg width="30" height="20" viewBox="0 0 30 20"><rect x="2" y="5" width="12" height="10" rx="2" fill="${INK}"/><rect x="16" y="5" width="12" height="10" rx="2" fill="none" stroke="${INK}" stroke-width="2"/></svg>`,
+  ix: `<svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#fff" stroke="${INK}" stroke-width="2.2"/><circle cx="12" cy="12" r="5" fill="${INK}"/></svg>`,
+};
+let lastHud = '';
+function hud() {
+  if (!G) return;
+  const day = Math.floor(G.t / DAY), wd = day % 7, frac = (G.t / DAY) % 1;
+  const short = W < 480, key = (Math.floor(day / 7) + 1) + ':' + wd + short;
+  if (key !== lastHud) {
+    lastHud = key;
+    $('#weekNo').textContent = 'Week ' + (Math.floor(day / 7) + 1);
+    $('#dayName').textContent = short ? DAYN[wd].slice(0, 3) : DAYN[wd];
+  }
+  document.querySelectorAll('#days i').forEach((c, i) => c.style.setProperty('--f', i < wd ? 1 : i === wd ? frac.toFixed(3) : 0));
+  const sc = $('#score'); if (sc.textContent !== String(G.score)) sc.textContent = G.score;
+  if (!hudDirty) return;
+  hudDirty = false;
+  const crossLeft = G.crossTotal - (G.usedX || 0), cn = G.m.cross;
+  const items = [['train', G.inv.trains, 'Trains: drag onto a line'], ['cars', G.inv.cars, 'Carriages: drag onto a train'], ['ix', G.inv.ix, 'Interchanges: drag onto a station'], ['cross', crossLeft, cn[0].toUpperCase() + cn.slice(1) + 's left']];
+  $('#inv').innerHTML = items.filter(([k, n]) => k === 'train' || k === 'cross' || n > 0 || (k === 'cars' && G.inv.cars) || (k === 'ix' && G.inv.ix))
+    .map(([k, n, label]) => `<button class="item${k === 'cross' ? ' static' : ''}" data-k="${k}" title="${label}" aria-label="${label}: ${n}"${n <= 0 && k !== 'cross' ? ' aria-disabled="true"' : ''}>${k === 'cross' ? crossIcon(28, 20) : ICON[k]}<b>${n}</b></button>`).join('');
+  let h = '';
+  for (let i = 0; i < G.linesOwned; i++) { const L = G.lines.find(l => l.ci === i && !l.closing) || G.lines.find(l => l.ci === i); h += `<span class="tab ${!L ? 'free' : L.closing ? 'closing' : 'used'}" style="--c:${COLORS[i]}" title="${!L ? 'Free line' : 'In use'}"></span>`; }
+  $('#tabs').innerHTML = h;
+  $('#hint').textContent = !G.lines.length && !drag ? 'Drag from one station to another to draw a line' : '';
+}
+
+// ---------- render ----------
+function polyPath(pts) { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]); }
+function strokeCased(pts, color, w) {
+  polyPath(pts); ctx.strokeStyle = CASE; ctx.lineWidth = w + 3.2; ctx.stroke();
+  ctx.strokeStyle = color; ctx.lineWidth = w; ctx.stroke();
+}
+// Split a polyline into land and water runs; over water (a tunnel or bridge) a line is dotted.
+function wetParts(pts) {
+  const S = [];
+  for (let k = 0; k < pts.length - 1; k++) {
+    const [x0, y0] = pts[k], [x1, y1] = pts[k + 1], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 2.5));
+    for (let i = k ? 1 : 0; i <= n; i++) { const t = i / n, x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t; S.push([x, y, isWater(x, y)]); }
+  }
+  for (let i = 0; i < S.length; i++) if (S[i][2] && !(S[i - 1] && S[i - 1][2]) && !(S[i + 1] && S[i + 1][2])) S[i][2] = false;   // specks, as crossCount ignores them
+  if (!S.some(q => q[2])) return [{ pts, wet: false }];
+  const out = []; let cur = null;
+  for (const q of S) {
+    if (!cur || cur.wet !== q[2]) { const last = cur && cur.pts.at(-1); cur = { wet: q[2], pts: last ? [last] : [] }; out.push(cur); }
+    cur.pts.push([q[0], q[1]]);
+  }
+  return out.filter(p => p.pts.length > 1);
+}
+// Where a link runs over or right past a station it doesn't stop at, that stretch is drawn hollow.
+function holesFor(sg) {
+  const out = [], R = ST_R + 16, near = ST_R + LW / 2 + 4, P = sg.pts;
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const p of P) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
+  for (const S of G.stations) {
+    if (S === sg.a || S === sg.b || S.x < x0 - R || S.x > x1 + R || S.y < y0 - R || S.y > y1 + R || distPoly(S, P) > near) continue;
+    let cur = null;
+    for (let k = 0; k < P.length - 1; k++) {
+      const [ax, ay] = P[k], [bx, by] = P[k + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
+      for (let i = k ? 1 : 0; i <= n; i++) {
+        const t = i / n, x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+        if (Math.hypot(x - S.x, y - S.y) < R && !isWater(x, y)) { if (!cur) { cur = []; out.push(cur); } cur.push([x, y]); } else cur = null;   // dry stretches only: crossings stay dotted
+      }
+    }
+  }
+  return out.filter(h => h.length > 1);
+}
+// Draw links: casings, then colour, then dotted water crossings, then hollows past stations.
+function drawSegs(segs, col) {
+  ctx.strokeStyle = CASE; ctx.lineWidth = LW + 3.2;
+  for (const sg of segs) for (const p of sg.parts) if (!p.wet) { polyPath(p.pts); ctx.stroke(); }
+  ctx.strokeStyle = col; ctx.lineWidth = LW;
+  for (const sg of segs) for (const p of sg.parts) if (!p.wet) { polyPath(p.pts); ctx.stroke(); }
+  if (segs.some(sg => sg.parts.some(p => p.wet))) {
+    ctx.save(); ctx.setLineDash([0, LW * 1.9]);
+    for (const sg of segs) for (const p of sg.parts) if (p.wet) { polyPath(p.pts); ctx.strokeStyle = CASE; ctx.lineWidth = LW + 3.2; ctx.stroke(); ctx.strokeStyle = col; ctx.lineWidth = LW; ctx.stroke(); }
+    ctx.restore();
+  }
+  ctx.strokeStyle = PAPER; ctx.lineWidth = LW - 3.4;
+  for (const sg of segs) {
+    if (sg.hstamp !== G.stations.length) { sg.holes = holesFor(sg); sg.hstamp = G.stations.length; }
+    for (const h of sg.holes) { polyPath(h); ctx.stroke(); }
+  }
+}
+// The map (dots + water) is cached in a screen-sized layer and only redrawn when the camera
+// has zoomed or panned noticeably; in between it is drawn with a small corrective transform.
+const layer = document.createElement('canvas'), lctx = layer.getContext('2d');
+let lcam = null;
+function drawStatic() {
+  const s = cam.s;
+  if (!lcam || lcam.m !== G.m || layer.width !== cv.width || layer.height !== cv.height || Math.abs(s / lcam.s - 1) > .004 || Math.abs(cam.ox - lcam.ox) > 2 || Math.abs(cam.oy - lcam.oy) > 2) {
+    layer.width = cv.width; layer.height = cv.height;
+    const c = lctx;
+    c.setTransform(DPR, 0, 0, DPR, 0, 0); c.fillStyle = PAPER; c.fillRect(0, 0, W, H);
+    c.setTransform(DPR * s, 0, 0, DPR * s, DPR * cam.ox, DPR * cam.oy);
+    const x0 = -cam.ox / s, y0 = -cam.oy / s, x1 = (W - cam.ox) / s, y1 = (H - cam.oy) / s, step = 50;
+    c.fillStyle = 'rgba(26,31,41,.07)';
+    for (let x = Math.floor(x0 / step) * step; x <= x1; x += step) for (let y = Math.floor(y0 / step) * step; y <= y1; y += step) c.fillRect(x - 1.1, y - 1.1, 2.2, 2.2);
+    const wp = G.m.p2d;
+    c.fillStyle = WATER; c.fill(wp, 'evenodd');
+    c.save(); c.clip(wp, 'evenodd');
+    c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.3)'; c.lineWidth = 12; c.stroke(wp);
+    c.strokeStyle = SHORE; c.lineWidth = 1.5; c.stroke(wp);
+    c.restore();
+    lcam = { s, ox: cam.ox, oy: cam.oy, m: G.m };
+  }
+  const k = s / lcam.s;
+  ctx.setTransform(k, 0, 0, k, DPR * (cam.ox - lcam.ox * k), DPR * (cam.oy - lcam.oy * k));
+  ctx.drawImage(layer, 0, 0);
+}
+function render(now) {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H);
+  if (!G) return;
+  const s = cam.s;
+  drawStatic();
+  ctx.setTransform(DPR * s, 0, 0, DPR * s, DPR * cam.ox, DPR * cam.oy);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // lines
+  for (const L of G.lines) {
+    const col = COLORS[L.ci];
+    const act = drag && drag.kind === 'seg' && drag.L === L && drag.moved ? L.segs.find(sg => sg.a === drag.a && sg.b === drag.b) : null;
+    ctx.globalAlpha = L.closing ? .5 : 1;
+    drawSegs(act ? L.segs.filter(sg => sg !== act) : L.segs, col);
+    if (act) { ctx.globalAlpha = .25; drawSegs([act], col); }
+    ctx.globalAlpha = 1;
+    if (!L.closing) for (const h of L.hd) {
+      if (drag && drag.kind === 'extend' && drag.L === L && drag.end === h.end) continue;
+      const px = -h.uy * 9, py = h.ux * 9;
+      ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(h.tx, h.ty); ctx.moveTo(h.tx + px, h.ty + py); ctx.lineTo(h.tx - px, h.ty - py);
+      ctx.strokeStyle = CASE; ctx.lineWidth = LW + 3.2; ctx.stroke(); ctx.strokeStyle = col; ctx.lineWidth = LW; ctx.stroke();
+    }
+  }
+  drawDragUnder();
+  // trains
+  for (const T of G.trains) drawTrain(T);
+  // stations
+  const blink = (Math.sin(now / 160) + 1) / 2;
+  for (const S of G.stations) {
+    const age = G.t - S.born, k = age < .5 ? smooth(clamp(age / .5, 0, 1)) * 1.12 - .12 * smooth(clamp((age - .35) / .15, 0, 1)) : 1;
+    if (age < 1.6) { ctx.beginPath(); ctx.arc(S.x, S.y, ST_R + age * 22, 0, 7); ctx.strokeStyle = `rgba(26,31,41,${.35 * (1 - age / 1.6)})`; ctx.lineWidth = 2; ctx.stroke(); }
+    if (S.oc > 0) {
+      const R = ST_R + 11;
+      ctx.beginPath(); ctx.arc(S.x, S.y, R, 0, 7); ctx.strokeStyle = 'rgba(229,72,77,.18)'; ctx.lineWidth = 5; ctx.stroke();
+      ctx.beginPath(); ctx.arc(S.x, S.y, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * S.oc); ctx.strokeStyle = ALERT; ctx.lineWidth = 5; ctx.lineCap = 'butt'; ctx.stroke(); ctx.lineCap = 'round';
+    }
+    if (S.ix) { ctx.beginPath(); ctx.arc(S.x, S.y, ST_R + 6.5, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke(); }
+    const r = ST_R * .82 * k;
+    if (r > .5) { shapePath(ctx, S.shape, S.x, S.y, r); ctx.lineWidth = 4.5; ctx.strokeStyle = CASE; ctx.stroke(); ctx.fillStyle = INK; ctx.fill(); }
+    if (G.over && G.over.S === S) { ctx.beginPath(); ctx.arc(S.x, S.y, ST_R + 18 + blink * 10, 0, 7); ctx.strokeStyle = ALERT; ctx.lineWidth = 3; ctx.stroke(); }
+    // waiting riders
+    const n = S.wait.length, show = Math.min(n, 12), bx = S.x + ST_R + (S.ix ? 12 : 7);
+    for (let i = 0; i < show; i++) {
+      const cx = bx + (i % 6) * 7.4, cy = S.y - 4.2 + Math.floor(i / 6) * 8.4;
+      shapePath(ctx, S.wait[i].dest, cx, cy, 2.7); ctx.fillStyle = INK; ctx.fill();
+    }
+    if (n > 12) { ctx.fillStyle = INK; ctx.font = '600 9px "Barlow Condensed", sans-serif'; ctx.textBaseline = 'middle'; ctx.fillText('+' + (n - 12), bx + 6 * 7.4, S.y + 4.2); }
+  }
+  // overcrowding: a red ring grows and fades from the timer when it starts and at the halfway warning
+  G.fx = G.fx.filter(f => G.t - f.t < 1.6);
+  for (const f of G.fx) { const a = (G.t - f.t) / 1.6; ctx.beginPath(); ctx.arc(f.x, f.y, ST_R + 11 + a * 24, 0, 7); ctx.strokeStyle = `rgba(229,72,77,${.6 * (1 - a)})`; ctx.lineWidth = 2; ctx.stroke(); }
+  drawDragOver();
+}
+function drawTrain(T) {
+  const L = T.line, P = L.path; if (!P) return;
+  const col = COLORS[L.ci];
+  ctx.globalAlpha = T.leaving ? .55 : valid(L) ? 1 : .35;   // faint while its line is cut to one stop mid-drag
+  if (drag && drag.kind === 'train' && drag.T === T) ctx.globalAlpha = .35;
+  const base = ctx.globalAlpha, keep = T.cars - (T.carOut ? T.carOut.length : 0), pin = paxInk(col);
+  for (let c = 0; c <= T.cars; c++) {
+    let d = T.d - T.dir * c * (TLEN + 3);
+    if (P.loop) d = ((d % P.total) + P.total) % P.total;
+    const q = pointAt(P, d), x = q.x + T.vis.x, y = q.y + T.vis.y;
+    // carriages already pulled off ride along faded until the next stop; the one in hand is fainter still
+    ctx.globalAlpha = c > keep ? base * .5 : (c === keep && c > 0 && drag && drag.kind === 'car' && drag.T === T) ? base * .35 : base;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(q.ty, q.tx));
+    ctx.beginPath(); ctx.roundRect(-TLEN / 2, -TWID / 2, TLEN, TWID, 3.2);
+    ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
+    const pax = T.pax.slice(c * CAR, c * CAR + CAR);
+    pax.forEach((p, i) => { shapePath(ctx, p.dest, -7.4 + (i % 3) * 7.4, -3.2 + Math.floor(i / 3) * 6.4, 2.3); ctx.fillStyle = pin; ctx.fill(); });
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+function rubber(pts, color, bad) {
+  if (bad) { ctx.save(); ctx.setLineDash([LW * 1.2, LW * 1.1]); strokeCased(pts, ALERT, LW * .8); ctx.restore(); }
+  else drawSegs([{ pts, parts: wetParts(pts), holes: [], hstamp: G.stations.length }], color);
+}
+// Previews use the same shapes the line will take: 90° at most at a stop, off the water if possible.
+function drawDragUnder() {
+  const d = drag; if (!d || !d.p) return;
+  const over = stationAt(d.p);
+  if (d.bad && over === d.bad && d.badPts) { for (const pts of d.badPts) rubber(pts, null, true); return; }
+  if (d.kind === 'new') {
+    if (over === d.S) return;
+    rubber(freeShape(d.S, d.p), COLORS[d.ci]);
+  } else if (d.kind === 'extend') {
+    const L = d.L, st = L.st, S = endStation(L, d.end); if (!S || over === S) return;
+    const R = st.length > 1 ? (d.end === 'tail' ? st[st.length - 2] : st[1]) : null;
+    ctx.globalAlpha = .85; rubber(freeShape(S, d.p, R ? arriveIdx(L, R, S) : -1), COLORS[L.ci]); ctx.globalAlpha = 1;
+  } else if (d.kind === 'seg' && d.moved) {
+    const L = d.L, st = L.st, n = st.length, ia = st.indexOf(d.a), ib = st.indexOf(d.b);
+    if (ia < 0 || ib < 0) return;
+    const prev = ia > 0 ? st[ia - 1] : L.loop ? st[n - 1] : null, next = ib < n - 1 ? st[ib + 1] : L.loop ? st[0] : null;
+    const a = freeShape(d.a, d.p, prev && prev !== d.b ? arriveIdx(L, prev, d.a) : -1);
+    const b = freeShape(d.p, d.b, -1, next && next !== d.a ? leaveIdx(L, d.b, next) : -1);
+    rubber(a.concat(b.slice(1)), COLORS[L.ci]);
+  }
+}
+function drawDragOver() {
+  const d = drag; if (!d || !d.p) return;
+  const { x, y } = d.p;
+  if (d.kind === 'train' || (d.kind === 'car' && Math.hypot(x - d.start.x, y - d.start.y) >= px(8))) {
+    ctx.save(); ctx.translate(x, y); ctx.globalAlpha = .9;
+    ctx.beginPath(); ctx.roundRect(-TLEN / 2, -TWID / 2, TLEN, TWID, 3.2); ctx.fillStyle = COLORS[d.T.line.ci]; ctx.fill(); ctx.strokeStyle = CASE; ctx.lineWidth = 1.4; ctx.stroke();
+    ctx.restore(); ctx.globalAlpha = 1;
+  } else if (d.kind === 'item') {
+    ctx.save(); ctx.translate(x, y); ctx.globalAlpha = .9;
+    if (d.what === 'ix') { ctx.beginPath(); ctx.arc(0, 0, ST_R + 6.5, 0, 7); ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke(); }
+    else { ctx.beginPath(); ctx.roundRect(-TLEN / 2, -TWID / 2, TLEN, TWID, 3.2); ctx.fillStyle = d.what === 'train' ? INK : 'rgba(26,31,41,.55)'; ctx.fill(); }
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+}
+
+// ---------- menu ----------
+function drawPreview(c, m) {
+  prepMap(m);
+  const r = c.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.max(200, r.width), h = w / 1.6;
+  c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  const x = c.getContext('2d'), s = w / (PW * 1.08);
+  x.setTransform(dpr * s, 0, 0, dpr * s, dpr * w / 2, dpr * h / 2);
+  x.fillStyle = PAPER; x.fillRect(-PW, -PH, PW * 2, PH * 2);
+  x.fillStyle = WATER; x.fill(m.p2d, 'evenodd');
+  x.strokeStyle = SHORE; x.lineWidth = 2.5; x.stroke(m.p2d);
+}
+function buildMenu() {
+  const g = $('#cities'), sv = store.get('save'), sm = sv && MAPS.find(m => m.id === sv.map);
+  const resume = sm ? `<button class="cityc resume" data-resume="1"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">Resume ${sm.name}</span><span class="ct">Week ${Math.floor(sv.day / 7) + 1}, ${DAYN[sv.day % 7]}</span><span class="blurb">${sv.score} riders so far on ${sv.lines.length} line${sv.lines.length === 1 ? '' : 's'}.</span><span class="best">Saved game</span></span></button>` : '';
+  g.innerHTML = resume + MAPS.map(m => {
+    const R = RULES[m.id] || RULES.london, rx = store.get('mode') === 'relaxed', b = store.get('best.' + m.id + (rx ? '.relaxed' : ''));
+    return `<button class="cityc" data-id="${m.id}"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">${m.name}</span><span class="ct">${m.country}</span><span class="blurb">${R.blurb}</span><span class="best">${b ? (rx ? 'Relaxed best: ' : 'Best: ') + b.score + ' riders' : rx ? 'Not played in relaxed mode' : 'Not played yet'}</span></span></button>`;
+  }).join('');
+  const mode = store.get('mode') === 'relaxed' ? 'relaxed' : 'standard';
+  document.querySelectorAll('#mode button').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); b.onclick = () => { store.set('mode', b.dataset.mode); buildMenu(); }; });
+  const rb = g.querySelector('[data-resume]');
+  if (rb) { rb.addEventListener('click', () => { if (!restore(store.get('save'))) { store.set('save', null); buildMenu(); } }); drawPreview(rb.querySelector('canvas'), sm); }
+  g.querySelectorAll('.cityc[data-id]').forEach(b => {
+    b.addEventListener('click', () => startCity(b.dataset.id));
+    drawPreview(b.querySelector('canvas'), MAPS.find(m => m.id === b.dataset.id));
+  });
+}
+
+// ---------- loop ----------
+function frame(ts) {
+  const dt = Math.min(.05, (ts - (lastT || ts)) / 1000); lastT = ts;
+  if (G) {
+    if (!G.over && !G.modal && !G.paused && G.speed > 0) {
+      let rem = dt * G.speed;
+      while (rem > 1e-6 && !G.over && !G.modal) { const h = Math.min(rem, 1 / 60); tick(h); rem -= h; }
+    }
+    updCam(dt);
+    hud();
+  }
+  render(ts);
+  requestAnimationFrame(frame);
+}
+function boot(data) {
+  resize();
+  if (!(data && data.game && restore(data.game))) buildMenu();
+  requestAnimationFrame(frame);
+}
+window.claude?.hot?.snapshot?.(() => ({ game: snapshot() }));
+setInterval(autosave, 10000);
+document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
+window.addEventListener('pagehide', autosave);
+if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
+window.__ul = { get G() { return G; }, start: startCity, snapshot, restore, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned++; else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
+})();

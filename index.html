@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Underline</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE  everyday game: calm, precise, a little warm
+   IDEA   a printed survey map you draw a transit network on with coloured inks
+   PICTURE the live city: real coastlines and rivers, cased colour lines, solid ink stations
+   COLOUR paper #ECEEE7, water #A6CFE5, ink #1A1F29, eight line inks per city, alert red #E5484D
+   TYPE   Barlow for words, Barlow Condensed for figures
+   LAYOUT full-bleed map; clock top-left, riders and speed top-right, stock bottom-left, lines bottom-centre; menu is a grid of city maps */
+:root{color-scheme:light;--paper:#ECEEE7;--water:#A6CFE5;--shore:#7FB2D2;--ink:#1A1F29;--mute:#5B6472;--card:#FFFFFF;--edge:rgba(26,31,41,.12);--alert:#E5484D;--blue:#1F6FDE}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--paper);color:var(--ink);font:16px/1.5 Barlow,"Segoe UI",system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit}
+#game{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+.num{font-family:"Barlow Condensed",Barlow,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+#hud{position:fixed;inset:0;pointer-events:none}
+#hud[hidden],#menu[hidden],.veil[hidden]{display:none}
+.panel{position:absolute;pointer-events:auto;background:rgba(255,255,255,.9);border:1px solid var(--edge);border-radius:12px;box-shadow:0 1px 2px rgba(26,31,41,.06)}
+.tl{top:12px;left:12px;padding:8px 14px 10px;min-width:172px}
+.city{font-weight:700;font-size:18px;line-height:1.1}
+.when{display:flex;gap:8px;align-items:baseline;font-size:14px;color:var(--mute);margin-top:2px}
+.when b{color:var(--ink);font-weight:600}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-top:6px}
+.days i{position:relative;height:6px;border-radius:3px;background:rgba(26,31,41,.1);overflow:hidden}
+.days i::after{content:"";position:absolute;inset:0;transform-origin:left;transform:scaleX(var(--f,0));background:var(--ink)}
+.days i.we{background:rgba(26,31,41,.06)}
+.tr{top:12px;right:12px;display:flex;align-items:center;gap:6px;padding:6px 6px 6px 14px}
+.riders{display:flex;flex-direction:column;align-items:flex-end;line-height:1}
+.riders b{font-family:"Barlow Condensed",Barlow,sans-serif;font-size:30px;font-weight:700}
+.riders span{font-size:13px;color:var(--mute)}
+.riders.pop b{animation:pop .35s}
+@keyframes pop{40%{transform:scale(1.12)}}
+.speed{display:flex;background:rgba(26,31,41,.06);border-radius:9px;padding:3px}
+.speed button,.iconbtn{width:40px;height:40px;border:0;border-radius:7px;background:transparent;display:grid;place-items:center;cursor:pointer}
+.speed button[aria-pressed=true]{background:var(--ink);color:#fff}
+.speed button:focus-visible,.iconbtn:focus-visible,.item:focus-visible,.choice:focus-visible,.cityc:focus-visible,.btn:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+#sndBtn .mute{display:none}#sndBtn.off .mute{display:inline}#sndBtn.off .wave{display:none}#sndBtn.off{color:var(--mute)}
+.iconbtn:hover,.speed button:hover:not([aria-pressed=true]){background:rgba(26,31,41,.08)}
+#hud .bl{bottom:12px;left:12px;display:flex;gap:4px;padding:5px}
+.item{display:flex;align-items:center;gap:6px;height:48px;padding:0 12px 0 8px;border:0;border-radius:8px;background:transparent;cursor:grab;touch-action:none}
+.item:hover{background:rgba(26,31,41,.07)}
+.item b{font-family:"Barlow Condensed",Barlow,sans-serif;font-size:22px;font-weight:700;min-width:1ch}
+.item[aria-disabled=true]{cursor:default;opacity:.42}
+.item.static{cursor:default;opacity:1}
+.item.static:hover{background:transparent}
+.item.flash{animation:flash .9s}
+@keyframes flash{0%,100%{background:transparent}30%{background:rgba(229,72,77,.22)}}
+.bc{bottom:12px;left:50%;transform:translateX(-50%);display:flex;gap:8px;padding:12px 14px}
+.tab{width:34px;height:10px;border-radius:5px;background:var(--c)}
+.tab.free{background:transparent;box-shadow:inset 0 0 0 2px var(--c);opacity:.75}
+.tab.closing{opacity:.3}
+#toast{position:absolute;top:84px;left:50%;transform:translate(-50%,-6px);background:var(--ink);color:#fff;padding:8px 14px;border-radius:9px;font-size:15px;opacity:0;transition:opacity .2s,transform .2s;white-space:nowrap}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+#hint{position:absolute;bottom:92px;left:50%;transform:translateX(-50%);font-size:16px;font-weight:600;color:var(--ink);background:rgba(255,255,255,.88);padding:8px 14px;border-radius:9px;border:1px solid var(--edge);text-align:center;max-width:calc(100vw - 32px)}
+#hint:empty{display:none}
+.veil{position:fixed;inset:0;background:rgba(236,238,231,.55);display:grid;place-items:center;padding:16px;backdrop-filter:blur(2px)}
+.card{background:var(--card);border-radius:16px;border:1px solid var(--edge);box-shadow:0 12px 40px rgba(26,31,41,.16);padding:24px;width:min(520px,100%)}
+.card h2{margin:0 0 4px;font-size:32px;line-height:1.05;letter-spacing:-.02em}
+.card p{margin:0 0 18px;color:var(--mute)}
+.choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.choice{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:16px;border-radius:12px;border:1.5px solid var(--edge);background:#fff;cursor:pointer}
+.choice:hover{border-color:var(--ink)}
+.choice b{font-size:20px}
+.choice span{font-size:14px;color:var(--mute);line-height:1.35}
+.choice svg{width:56px;height:40px}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.btn{height:44px;padding:0 18px;border-radius:10px;border:1.5px solid var(--ink);background:#fff;font-weight:600;cursor:pointer}
+.btn.pri{background:var(--ink);color:#fff}
+.stat{font-family:"Barlow Condensed",Barlow,sans-serif;font-size:56px;font-weight:700;line-height:1}
+/* menu */
+#menu{position:fixed;inset:0;overflow-y:auto;background:var(--paper)}
+.band{padding:clamp(20px,3.4vw,44px) max(4vw,16px)}
+.mhead{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px 32px;max-width:1240px;margin:0 auto;padding-bottom:0}
+.brand{display:flex;align-items:center;gap:12px}
+.brand h1{margin:0;font-size:clamp(36px,5vw,52px);line-height:1.05;letter-spacing:-.02em}
+.mhead p{margin:0;max-width:34em;color:var(--mute);font-size:17px}
+.mside{display:grid;gap:10px}
+.mode{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.mode button{height:40px;padding:0 16px;border:1.5px solid var(--ink);background:#fff;font-weight:600;cursor:pointer}
+.mode button:first-child{border-radius:9px 0 0 9px}.mode button:nth-child(2){border-radius:0 9px 9px 0;margin-left:-1.5px}
+.mode button[aria-pressed=true]{background:var(--ink);color:#fff}
+.mode button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.mode span{font-size:14px;color:var(--mute)}
+.ctl{margin-top:18px;border-top:1px solid var(--edge);padding-top:10px}
+.ctl summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center}
+.ctl ul{margin:6px 0 0;padding:0;list-style:none;max-height:42vh;overflow-y:auto}
+.ctl li{padding:6px 0;border-top:1px solid var(--edge);font-size:14px;line-height:1.35}
+.ctl li b{display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:16px;max-width:1240px;margin:0 auto}
+.cityc{display:flex;flex-direction:column;text-align:left;padding:0;border:1px solid var(--edge);border-radius:14px;overflow:hidden;background:#fff;cursor:pointer;transition:transform .15s,box-shadow .15s}
+.cityc:hover{transform:translateY(-2px);box-shadow:0 8px 24px rgba(26,31,41,.12)}
+.cityc canvas{width:100%;aspect-ratio:16/10;display:block;background:var(--paper)}
+.cityc .tx{padding:12px 14px 14px;display:grid;gap:2px}
+.cityc .nm{font-size:22px;font-weight:700;line-height:1.1}
+.cityc .ct{font-size:14px;color:var(--mute)}
+.cityc .blurb{font-size:15px;line-height:1.35;margin-top:6px}
+.cityc .best{font-size:14px;color:var(--mute);margin-top:6px}
+.how{max-width:1240px;margin:0 auto}
+.how h2{font-size:24px;margin:0 0 10px}
+.how ul{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:8px 28px}
+.how li{padding:8px 0;border-top:1px solid var(--edge);font-size:15px;line-height:1.4}
+.how li b{display:block;font-size:16px}
+footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:13px;color:var(--mute)}
+@media(max-width:640px){
+ .tl{min-width:0;padding:6px 10px 8px}.city{font-size:16px}
+ .riders b{font-size:24px}.speed button,.iconbtn{width:36px;height:36px}
+ .bc{bottom:66px;padding:9px 10px;gap:6px}.tab{width:24px}
+ #hud .bl{left:50%;transform:translateX(-50%)}.item{height:44px;padding:0 8px 0 6px}
+ #hint{bottom:128px;font-size:15px}
+ .choices{grid-template-columns:1fr}
+}
+@media(max-width:480px){
+ .tr{gap:3px;padding:5px 5px 5px 10px}.riders span{display:none}.riders b{font-size:22px}
+ .speed{padding:2px}.speed button,.iconbtn{width:31px;height:34px}
+ .tl{padding:6px 9px 7px}.when{gap:5px;font-size:13px}
+}
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="City map"></canvas>
+
+<main id="menu">
+  <header class="band"><div class="mhead">
+    <div class="brand">
+      <svg width="46" height="46" viewBox="0 0 46 46" aria-hidden="true"><path d="M8 6v18a15 15 0 0 0 30 0V6" fill="none" stroke="#E5412D" stroke-width="7" stroke-linecap="round"/><circle cx="8" cy="9" r="6" fill="#1A1F29" stroke="#fff" stroke-width="2.5"/><rect x="32" y="3" width="12" height="12" fill="#1A1F29" stroke="#fff" stroke-width="2.5"/></svg>
+      <h1>Underline</h1>
+    </div>
+    <div class="mside"><p>Real coastlines and rivers, your lines and trains. Keep every station moving, one week at a time.</p>
+    <div class="mode" id="mode" role="group" aria-label="Mode"><button data-mode="standard" aria-pressed="true">Standard</button><button data-mode="relaxed" aria-pressed="false">Relaxed</button><span>Relaxed: overcrowding never ends the game.</span></div></div>
+  </div></header>
+  <section class="band" style="padding-top:20px"><div class="grid" id="cities"></div></section>
+  <section class="band how" aria-labelledby="howh">
+    <h2 id="howh">Controls</h2>
+    <ul>
+      <li><b>Draw a line</b>Drag from one station to another, and keep dragging to add more stops. Pass back over the last stop to drop it.</li>
+      <li><b>Extend or shorten</b>Drag the T at a line's end. Drag it back over the last stop to drop that stop, and over the next one to drop that too.</li>
+      <li><b>Remove a line</b>Shorten it down to a single stop and let go. Its trains finish their trip, then go back to stock; the route they're finishing stays on the map, faded, until the last of them has gone. Its colour is free at once, so you can draw a new line straight away, even while paused; with no train in stock, the new line gets the old one when it finishes its trip.</li>
+      <li><b>Add a stop mid-line</b>Grab a link between two stops and drag it onto another station.</li>
+      <li><b>Drop a stop</b>Grab a link and drag it over either stop it joins. A middle stop drops out and the line closes up around it; at an end, the link comes loose and you carry on dragging it.</li>
+      <li><b>Flip a bend</b>Grab a link and let go without adding or dropping a stop: the bend moves to the other end, and the links next to it adjust if they must.</li>
+      <li><b>Bends and rivers</b>Lines turn at most 90° at a stop. Where a line has to double back, it turns 90° at the stop and its links bend in 45° steps to finish the turn. A link over water is drawn dotted and uses a tunnel or bridge; lines take a dry route whenever there is one. A line drawn hollow is passing a station it doesn't stop at.</li>
+      <li><b>Loops</b>Drag an end onto the line's first stop to close a loop. To open it, pull the loop's T toward the side that should come loose.</li>
+      <li><b>Trains and upgrades</b>Trains stop only where riders get on or off, and at the ends of a line; elsewhere they run straight through. Drag trains between lines, or off the network to put them away. Drag carriages onto trains and interchanges onto stations. Grab a carriage behind a train to move it to another train, or drop it off the network to put it away; it uncouples at the next stop.</li>
+      <li><b>Weeks</b>Every Monday brings a new train and one upgrade of your choice. A station left overcrowded too long ends the game. Space pauses.</li>
+    </ul>
+  </section>
+  <footer>Coastlines from GSHHG (Wessel &amp; Smith, LGPL) and river centrelines from WDBII, both via basemap-data-hires; rivers are widened and outlines smoothed for play. Underline is an original game.</footer>
+</main>
+
+<div id="hud" hidden>
+  <div class="panel tl" aria-live="off">
+    <div class="city" id="cityName">City</div>
+    <div class="when"><b id="weekNo">Week 1</b><span id="dayName">Monday</span></div>
+    <div class="days" id="days"><i></i><i></i><i></i><i></i><i></i><i class="we"></i><i class="we"></i></div>
+  </div>
+  <div class="panel tr">
+    <div class="riders" id="riders"><b id="score">0</b><span>riders</span></div>
+    <div class="speed" role="group" aria-label="Speed">
+      <button id="sp0" aria-label="Pause" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16"><rect x="3" y="2" width="3.5" height="12" rx="1" fill="currentColor"/><rect x="9.5" y="2" width="3.5" height="12" rx="1" fill="currentColor"/></svg></button>
+      <button id="sp1" aria-label="Play" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg></button>
+      <button id="sp2" aria-label="Fast forward" aria-pressed="false"><svg width="20" height="16" viewBox="0 0 20 16"><path d="M2 2.5v11l8-5.5zM10 2.5v11l8-5.5z" fill="currentColor"/></svg></button>
+    </div>
+    <button class="iconbtn" id="sndBtn" aria-label="Sound off" aria-pressed="false"><svg width="20" height="18" viewBox="0 0 20 18"><path d="M2 6.5h3.5L10 2.5v13l-4.5-4H2z" fill="currentColor"/><path class="wave" d="M13 5.5q2.5 3.5 0 7M15.5 3q4.5 6 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path class="mute" d="M13 6l5 6M18 6l-5 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+    <button class="iconbtn" id="menuBtn" aria-label="Pause menu"><svg width="18" height="18" viewBox="0 0 18 18"><path d="M2 4h14M2 9h14M2 14h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+  </div>
+  <div class="panel bl" id="inv"></div>
+  <div class="panel bc" id="tabs" aria-label="Lines"></div>
+  <div id="toast" role="status"></div>
+  <div id="hint"></div>
+</div>
+
+<div class="veil" id="veil" hidden><div class="card" id="card" role="dialog" aria-modal="true"></div></div>
+
+<script src="maps.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
