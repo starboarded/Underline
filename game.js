@@ -858,6 +858,12 @@ function restore(d) {
   if (d.modal) { G.modal = d.modal; showWeek(); }
   return true;
 }
+// Online features (online.js, GitHub Pages only) plug in through window.ULX; the game runs the same without it.
+const ULX = () => window.ULX || {};
+function bestOf(id, relaxed) {
+  const loc = store.get('best.' + id + (relaxed ? '.relaxed' : '')), on = relaxed ? null : ULX().best?.(id);
+  return on && (!loc || on.score > loc.score) ? on : loc;
+}
 function autosave() { const s = snapshot(); if (s) store.set('save', s); }
 function toMenu() { autosave(); G = null; drag = null; closeVeil(); $('#hud').hidden = true; $('#menu').hidden = false; buildMenu(); }
 function setSpeed(s) {
@@ -904,10 +910,12 @@ function showWeek() {
 function gameOver(S) {
   G.over = { S, at: performance.now() }; sfx('over');
   store.set('save', null);
-  const bk = 'best.' + G.m.id + (G.relaxed ? '.relaxed' : ''), prev = store.get(bk);
+  const bk = 'best.' + G.m.id + (G.relaxed ? '.relaxed' : ''), prev = bestOf(G.m.id, G.relaxed);
   const rec = { score: G.score, days: Math.floor(G.t / DAY) };
   const isBest = !prev || G.score > prev.score;
   if (isBest) store.set(bk, rec);
+  const info = { city: G.m.id, name: G.m.name, score: G.score, days: rec.days, relaxed: G.relaxed, isBest };
+  ULX().over?.(info);
   setTimeout(() => {
     if (!G || !G.over) return;
     const d = Math.floor(G.t / DAY), wk = Math.floor(d / 7), dd = d % 7;
@@ -918,6 +926,7 @@ function gameOver(S) {
     $('#again').onclick = () => startCity(G.m.id);
     $('#toCities').onclick = toMenu;
     $('#again').focus();
+    ULX().card?.($('#card'), info);
   }, 1600);
 }
 function pauseMenu() {
@@ -1498,7 +1507,7 @@ function buildMenu() {
   const g = $('#cities'), sv = store.get('save'), sm = sv && MAPS.find(m => m.id === sv.map);
   const resume = sm ? `<button class="cityc resume" data-resume="1"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">Resume ${sm.name}</span><span class="ct">Week ${Math.floor(sv.day / 7) + 1}, ${DAYN[sv.day % 7]}</span><span class="blurb">${sv.score} riders so far on ${sv.lines.length} line${sv.lines.length === 1 ? '' : 's'}.</span><span class="best">Saved game</span></span></button>` : '';
   g.innerHTML = resume + MAPS.map(m => {
-    const R = RULES[m.id] || RULES.london, rx = store.get('mode') === 'relaxed', b = store.get('best.' + m.id + (rx ? '.relaxed' : ''));
+    const R = RULES[m.id] || RULES.london, rx = store.get('mode') === 'relaxed', b = bestOf(m.id, rx);
     return `<button class="cityc" data-id="${m.id}"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">${m.name}</span><span class="ct">${m.country}</span><span class="blurb">${R.blurb}</span><span class="best">${b ? (rx ? 'Relaxed best: ' : 'Best: ') + b.score + ' riders' : rx ? 'Not played in relaxed mode' : 'Not played yet'}</span></span></button>`;
   }).join('');
   const mode = store.get('mode') === 'relaxed' ? 'relaxed' : 'standard';
@@ -1509,6 +1518,7 @@ function buildMenu() {
     b.addEventListener('click', () => startCity(b.dataset.id));
     drawPreview(b.querySelector('canvas'), MAPS.find(m => m.id === b.dataset.id));
   });
+  ULX().menu?.();
 }
 
 // ---------- loop ----------
@@ -1535,5 +1545,6 @@ setInterval(autosave, 10000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
 window.addEventListener('pagehide', autosave);
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
+window.UL = { menu() { if (!G) buildMenu(); }, get playing() { return !!G; } };
 window.__ul = { get G() { return G; }, start: startCity, snapshot, restore, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned++; else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
 })();

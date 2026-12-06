@@ -7,6 +7,7 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 - Eight cities with real coastlines and rivers (GSHHG coastlines, WDBII rivers, via basemap-data-hires).
 - Standard mode ends when a station stays overcrowded too long; relaxed mode never ends.
 - Progress saves in the browser as you play.
+- Sign in with Google to keep your best standard-mode score for each city and appear on its leaderboard.
 
 ## Files
 
@@ -15,7 +16,10 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 | `index.html` | The page: styles, menu and HUD markup. |
 | `game.js` | The game. |
 | `maps.js` | City water maps. |
-| `dist/underline.html` | Single-file build for offline play. |
+| `online.js` | Google sign-in, usernames and leaderboards (hosted site only). |
+| `vendor/supabase.js` | supabase-js 2.120.0 browser build (MIT, see `vendor/supabase-js.LICENSE`). |
+| `supabase/schema.sql` | The games database: players, scores, leaderboard view and access rules. |
+| `dist/underline.html` | Single-file build for offline play, without sign-in. |
 | `tools/build_single.py` | Rebuilds `dist/underline.html` from the files above. |
 
 After changing `index.html`, `game.js` or `maps.js`, run:
@@ -25,3 +29,31 @@ python3 tools/build_single.py
 ```
 
 GitHub Pages serves the repository root of `main` as is; there is no build step on the server.
+
+## Sign-in and leaderboards
+
+Scores live in a Supabase project of their own (not shared with any other app). The database is generic: `scores` rows carry a `game` and a `level`, so other games can use the same players and usernames later.
+
+- `players`: one row per signed-in person, with a unique username (3 to 20 letters, numbers, `_` or `-`; case is ignored when checking for duplicates).
+- `scores`: each player's best score per game and level. A lower score sent later changes nothing.
+- `leaderboard`: a view of scores with usernames, rank and player count.
+
+Anyone can read the leaderboards. Signed-in people can only write their own rows; the database enforces this with row level security, so the publishable key in `online.js` is safe to publish. Never put the secret (`service_role`) key in this repository.
+
+Scores are reported by the player's browser, so a determined player could send a made-up score. The database rejects Underline scores that are impossible for the length of the game (more than 2 × (days + 5)² riders) but cannot catch a plausible fake. To remove a score, delete its row in the Supabase table editor.
+
+Only standard-mode games are ranked. A best set while signed out is uploaded the next time you sign in on that browser.
+
+### Setting it up
+
+1. **Supabase project.** At supabase.com, create a new project (for example "games"). From Project Settings, copy the project URL (`https://<ref>.supabase.co`) and the publishable key (`sb_publishable_...`; on older projects, the `anon` public key).
+2. **Database.** In the project's SQL Editor, paste all of `supabase/schema.sql` and run it.
+3. **Google sign-in client.** In Google Cloud Console, create a project, then in Google Auth Platform:
+   - Branding: app name "Underline", your support email; under authorized domains, add `<ref>.supabase.co`.
+   - Audience: External, then publish the app so anyone with a Google account can sign in (otherwise only listed test users can).
+   - Clients: create a Web application client with authorized JavaScript origin `https://starboarded.github.io` and authorized redirect URI `https://<ref>.supabase.co/auth/v1/callback` (Supabase shows this exact address as the callback URL on its Google provider page). Copy the client ID and client secret.
+4. **Connect them.** In Supabase, Authentication > Sign In / Providers > Google: turn it on and paste the client ID and secret.
+5. **Allowed return address.** In Supabase, Authentication > URL Configuration: set the Site URL to `https://starboarded.github.io/Underline/` and add the same address under Redirect URLs.
+6. **Point the game at it.** Put the project URL and publishable key in `SUPABASE_URL` and `SUPABASE_KEY` at the top of `online.js`, then push.
+
+Until step 6, the hosted game runs without the sign-in button.
