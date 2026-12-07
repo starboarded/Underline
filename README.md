@@ -11,9 +11,9 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
   | --- | --- | --- |
   | 300 | London | Seattle |
   | 300 | Budapest | Istanbul |
-  | 600 | Seattle | Hong Kong |
-  | 600 | Istanbul | New York |
-  | 800 | Hong Kong | Sydney |
+  | 450 | Seattle | Hong Kong |
+  | 450 | Istanbul | New York |
+  | 450 | Hong Kong | Sydney |
 
   Each step is harder: riders and stations arrive faster, crowds of riders turn up at one station at once, a station fails faster the more it overflows, special stations appear sooner, and the city gets busier every week from week 4. Sydney is the hardest. In every city, riders gather three times as fast at a station no line stops at, so a city left with no lines fails in the first week. Cities a player had already played before unlocks existed stay open. The table and the per-city rules are `UNLOCK` and `RULES` at the top of `game.js`; `COMING_SOON` sets how many "Coming soon" tiles the menu shows.
 - Standard mode ends when a station stays overcrowded too long; relaxed mode never ends.
