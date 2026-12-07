@@ -37,11 +37,13 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 | `tools/build_single.py` | Rebuilds `dist/underline.html` from the files above. |
 | `tools/difficulty.js` | Plays every city with a bot many times and reports scores and days survived; use it after changing `RULES` or `PACE` in `game.js`. |
 
-After changing `index.html`, `game.js` or `maps.js`, run:
+After changing `index.html`, `game.js`, `maps.js` or `online.js`, run:
 
 ```bash
 python3 tools/build_single.py
 ```
+
+Besides rebuilding the single file, it writes a hash of each script's contents into its address in `index.html` (`game.js?v=1a2b3c4d`), so players get the new scripts as soon as the new page loads instead of a cached older copy.
 
 GitHub Pages serves the repository root of `main` as is; there is no build step on the server.
 
