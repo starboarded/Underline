@@ -55,7 +55,7 @@ const UNLOCK = {
   istanbul: { from: 'budapest', score: 300 },
   hongkong: { from: 'seattle',  score: 450 },
   newyork:  { from: 'istanbul', score: 450 },
-  sydney:   { from: 'hongkong', score: 450 },
+  sydney:   { from: 'hongkong', score: 600 },
 };
 const COMING_SOON = 2;   // placeholder tiles for cities still to come
 
