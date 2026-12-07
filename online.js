@@ -7,8 +7,8 @@
 // The Supabase project that holds the games database (supabase/schema.sql).
 // The publishable key is meant to be public: row level security decides what it can do.
 // Never put the secret (service_role) key here.
-const SUPABASE_URL = '';
-const SUPABASE_KEY = '';
+const SUPABASE_URL = 'https://mrhjdtatrftvoffhyzbf.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_WiXvCfrgLOgqrFFOVnwvgQ_9fs-jxpM';
 const GAME = 'underline';
 const LIB = 'vendor/supabase.js';     // supabase-js 2.120.0, MIT
 
