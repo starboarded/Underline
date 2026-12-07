@@ -121,7 +121,7 @@ function bar() {
   let h = '';
   if (state === 'out') h = `<button class="btn" data-ol="board">Leaderboards</button>${SIGN_IN}`;
   else if (state === 'in') h = (me ? `<span class="who">Signed in as <b>${esc(me.username)}</b></span>`
-    : me === null ? '<button class="btn pri" data-ol="rename">Choose a username</button>' : '<span class="who">Signed in</span>') + '<button class="btn" data-ol="board">Leaderboards</button><button class="btn" data-ol="signout">Sign out</button>';
+    : me === null ? '<button class="btn pri" data-ol="rename">Choose a username</button>' : '<span class="who">Signed in</span>') + '<button class="btn" data-ol="board">Leaderboards</button>' + (admin ? '<button class="btn" data-ol="admin">Admin</button>' : '') + '<button class="btn" data-ol="signout">Sign out</button>';
   else if (state === 'error') h = '<span class="who">Leaderboards are unavailable right now.</span>';
   acct.innerHTML = h + (note ? `<span class="olnote" role="status">${esc(note)}</span>` : '');
 }
@@ -219,7 +219,9 @@ async function checkAdmin(seq) {
   const { data, error } = await sb.rpc('is_admin');
   if (seq !== sessionSeq) return;
   admin = !error && data === true;
-  if (admin) renderSettings(true);
+  // A missing function means supabase/schema.sql hasn't been run again since stats and admins were added.
+  if (error) console.warn('Underline: admin check failed (' + (error.code || '') + ' ' + error.message + '). If the database is missing is_admin(), run supabase/schema.sql again.');
+  if (admin) { bar(); renderSettings(true); }
 }
 
 // Lifetime stats. The game adds time played and riders delivered to underline.statsOut; this sends
