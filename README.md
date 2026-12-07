@@ -15,7 +15,7 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
   | 600 | Istanbul | New York |
   | 800 | Hong Kong | Sydney |
 
-  Each step is harder: stations and riders arrive faster, special stations appear sooner, and an overcrowded station has less time. Sydney is the hardest. Cities a player had already played before unlocks existed stay open. The table and the per-city rules are `UNLOCK` and `RULES` at the top of `game.js`; `COMING_SOON` sets how many "Coming soon" tiles the menu shows.
+  Each step is harder: riders and stations arrive faster, crowds of riders turn up at one station at once, a station fails faster the more it overflows, special stations appear sooner, and the city gets busier every week from week 4. Sydney is the hardest. In every city, riders gather three times as fast at a station no line stops at, so a city left with no lines fails in the first week. Cities a player had already played before unlocks existed stay open. The table and the per-city rules are `UNLOCK` and `RULES` at the top of `game.js`; `COMING_SOON` sets how many "Coming soon" tiles the menu shows.
 - Standard mode ends when a station stays overcrowded too long; relaxed mode never ends.
 - Progress saves in the browser as you play.
 - Sign in with Google to keep your best standard-mode score for each city and appear on its leaderboard.
@@ -34,6 +34,7 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 | `favicon.svg`, `favicon-32.png`, `apple-touch-icon.png` | Tab and home-screen icons. |
 | `dist/underline.html` | Single-file build for offline play, without sign-in (not linked from the site). |
 | `tools/build_single.py` | Rebuilds `dist/underline.html` from the files above. |
+| `tools/difficulty.js` | Plays every city with a bot many times and reports scores and days survived; use it after changing `RULES` or `PACE` in `game.js`. |
 
 After changing `index.html`, `game.js` or `maps.js`, run:
 

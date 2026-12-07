@@ -177,6 +177,7 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
       <li><b>Loops</b>Drag an end onto the line's first stop to close a loop. To open it, pull the loop's T toward the side that should come loose.</li>
       <li><b>Trains and upgrades</b>Trains stop only where riders get on or off, and at the ends of a line; elsewhere they run straight through. Drag trains between lines, or off the network to put them away. Drag carriages onto trains and interchanges onto stations. Grab a carriage behind a train to move it to another train, or drop it off the network to put it away; it uncouples at the next stop.</li>
       <li><b>Weeks</b>Every Monday brings a new train and one upgrade of your choice. A station left overcrowded too long ends the game. Space pauses.</li>
+      <li><b>Busier cities</b>Riders gather three times as fast at a station no line stops at. In the cities you unlock, crowds turn up all at once, a station fails faster the more it overflows, and the city gets busier every week.</li>
     </ul>
   </template>
   <footer>Coastlines from GSHHG (Wessel &amp; Smith, LGPL) and river centrelines from WDBII, both via basemap-data-hires; rivers are widened and outlines smoothed for play. Underline is an original game.</footer>
@@ -246,18 +247,22 @@ const TRANSFER = 1.6, REVERSE = 2.4;
 const PAPER = '#ECEEE7', WATER = '#A6CFE5', SHORE = '#7FB2D2', INK = '#1A1F29', ALERT = '#E5484D', CASE = '#FAFAF6';
 const COMMON = ['circle','triangle','square'];
 // Per city: starting lines, trains and crossings; train speed; spawn (how fast stations and riders
-// arrive); fail (how long a station may stay overcrowded, as a share of FAIL_T); spDay and spGap (the
-// day the first special station can appear, and the days between new special shapes).
-// Tier 1 is open from the start; each later tier is busier and less forgiving. Sydney is the hardest.
+// arrive); ramp (how much busier each week from week 4 on); burst (crowds per day: several riders
+// turning up at one station at once, from week 2); pile (how much faster the overflow timer runs per
+// rider over capacity); fail (how long a station may stay overcrowded, as a share of FAIL_T); spDay and
+// spGap (the day the first special station can appear, and the days between new special shapes).
+// Tier 1 is the base game. Later tiers start busier and keep getting busier, tested with a bot that
+// plays every city many times (tools/difficulty.js). Its median scores: tier 1 about 500-630, tier 2
+// 310-420, tier 3 265-285, Sydney about 190; median games last 7, 5, 3.5 and 3 weeks.
 const RULES = {
-  london:   {lines:3, trains:3, cross:3, speed:1,    spawn:1,    fail:1,   spDay:8, spGap:12, special:['pentagon','star','diamond','cross'], blurb:'The Thames loops through the middle. Three tunnels to start.'},
-  paris:    {lines:3, trains:3, cross:3, speed:1,    spawn:1.12, fail:1,   spDay:8, spGap:12, special:['diamond','star','drop','pentagon'], blurb:'Compact and quick: stations appear faster along the Seine.'},
-  budapest: {lines:4, trains:3, cross:2, speed:0.95, spawn:1,    fail:1,   spDay:8, spGap:12, special:['cross','diamond','star','pentagon'], blurb:'One river, two banks. Four lines, only two bridges.'},
-  seattle:  {lines:3, trains:3, cross:3, speed:1,    spawn:1.1,  fail:.9,  spDay:7, spGap:10, special:['pentagon','drop','star','hexagon'], blurb:'Squeezed between the Sound and the lakes. Busier, and stations overflow sooner.'},
-  istanbul: {lines:3, trains:3, cross:2, speed:1,    spawn:1.1,  fail:.9,  spDay:7, spGap:10, special:['drop','star','pentagon','cross'], blurb:'Europe on one shore, Asia on the other. Only two tunnels, and busier streets.'},
-  hongkong: {lines:3, trains:3, cross:4, speed:1,    spawn:1.2,  fail:.85, spDay:6, spGap:9,  special:['hexagon','star','diamond','drop'], blurb:'Harbour, peaks and islands. Crowds build fast; four tunnels to start.'},
-  newyork:  {lines:3, trains:3, cross:4, speed:1.1,  spawn:1.2,  fail:.85, spDay:6, spGap:9,  special:['star','pentagon','cross','hexagon'], blurb:'Islands and rivers everywhere. Faster trains, four tunnels, a busy city.'},
-  sydney:   {lines:3, trains:3, cross:3, speed:1,    spawn:1.3,  fail:.8,  spDay:5, spGap:8,  special:['star','hexagon','cross','diamond'], blurb:'The harbour reaches far inland. The busiest city, and the least patient.'},
+  london:   {lines:3, trains:3, cross:3, speed:1,    spawn:1,    ramp:0, burst:0, pile:0, fail:1,   spDay:8, spGap:12, special:['pentagon','star','diamond','cross'], blurb:'The Thames loops through the middle. Three tunnels to start.'},
+  paris:    {lines:3, trains:3, cross:3, speed:1,    spawn:1.12, ramp:0, burst:0, pile:0, fail:1,   spDay:8, spGap:12, special:['diamond','star','drop','pentagon'], blurb:'Compact and quick: stations appear faster along the Seine.'},
+  budapest: {lines:4, trains:3, cross:2, speed:0.95, spawn:1,    ramp:0, burst:0, pile:0, fail:1,   spDay:8, spGap:12, special:['cross','diamond','star','pentagon'], blurb:'One river, two banks. Four lines, only two bridges.'},
+  seattle:  {lines:3, trains:3, cross:3, speed:1,    spawn:1.05,  ramp:.06, burst:.5, pile:.1, fail:.95,  spDay:7, spGap:10, special:['pentagon','drop','star','hexagon'], blurb:'Squeezed between the Sound and the lakes. Crowds start to turn up, and it keeps getting busier.'},
+  istanbul: {lines:3, trains:3, cross:2, speed:1,    spawn:1.1,  ramp:.06, burst:.5, pile:.1, fail:.9,  spDay:7, spGap:10, special:['drop','star','pentagon','cross'], blurb:'Europe on one shore, Asia on the other. Only two tunnels; crowds, and busier every week.'},
+  hongkong: {lines:3, trains:3, cross:4, speed:1,    spawn:1.2,  ramp:.15, burst:1, pile:.25, fail:.85, spDay:6, spGap:9,  special:['hexagon','star','diamond','drop'], blurb:'Harbour, peaks and islands. Big crowds, little patience, and busier every week.'},
+  newyork:  {lines:3, trains:3, cross:4, speed:1.1,  spawn:1.2,  ramp:.15, burst:1, pile:.25, fail:.85, spDay:6, spGap:9,  special:['star','pentagon','cross','hexagon'], blurb:'Islands and rivers everywhere. Faster trains, big crowds, and busier every week.'},
+  sydney:   {lines:3, trains:3, cross:3, speed:1,    spawn:1.2,  ramp:.25, burst:.8, pile:.2, fail:.85,  spDay:5, spGap:8,  special:['star','hexagon','cross','diamond'], blurb:'The harbour reaches far inland. The hardest city: it gets busier fastest of all.'},
 };
 // Cities open in order: a standard-mode score on one city opens the next.
 const CITY_ORDER = ['london', 'paris', 'budapest', 'seattle', 'istanbul', 'hongkong', 'newyork', 'sydney'];
@@ -1129,17 +1134,35 @@ function spawnPax(S) {
   while (r > w[i] && i < w.length - 1) { r -= w[i]; i++; }
   S.wait.push({ dest: shapes[i] });
 }
+// Pace: each station gets a rider every PACE.m0 seconds or so at the start, every PACE.m1 by day 84.
+// Later cities also get busier every week from week 4 on (ramp), and crowds: several riders turning up
+// at one station at once (burst, per day), from week 2 on.
+const PACE = { m0: 26, m1: 11, crowd: [3, 5], lonely: 3 };
+const busier = days => Math.min(3, 1 + G.R.ramp * Math.max(0, days - 21) / 7);
 function spawnTick(dt) {
-  const days = G.t / DAY;
+  const days = G.t / DAY, k = G.R.spawn * busier(days);
   G.nextStation -= dt;
-  if (G.nextStation <= 0) { addStation(pickShape()); G.nextStation = rnd(.8, 1.2) * lerp(30, 19, clamp(days / 70, 0, 1)) / G.R.spawn; }
-  const mean = lerp(26, 11, clamp(days / 84, 0, 1)) / G.R.spawn;
-  for (const S of G.stations) { S.pt -= dt; if (S.pt <= 0) { spawnPax(S); S.pt = expo(mean) + 1.5; } }
+  if (G.nextStation <= 0) { addStation(pickShape()); G.nextStation = rnd(.8, 1.2) * lerp(30, 19, clamp(days / 70, 0, 1)) / k; }
+  const mean = lerp(PACE.m0, PACE.m1, clamp(days / 84, 0, 1)) / k;
+  // riders gather faster where no line stops yet: leaving stations unconnected doesn't pay
+  const on = new Set(); for (const L of G.lines) if (!L.closing) for (const S of L.st) on.add(S);
+  for (const S of G.stations) { S.pt -= on.has(S) ? dt : dt * PACE.lonely; if (S.pt <= 0) { spawnPax(S); S.pt = expo(mean) + 1.5; } }
+  if (G.R.burst && days >= 7) {
+    if (!(G.crowdT >= 0)) G.crowdT = expo(DAY / (G.R.burst * busier(days)));
+    G.crowdT -= dt;
+    if (G.crowdT < 0) {
+      G.crowdT = expo(DAY / (G.R.burst * busier(days)));
+      const old = G.stations.filter(S => G.t - S.born > DAY);
+      const S = old[Math.floor(Math.random() * old.length)];
+      if (S) { const n = Math.round(rnd(PACE.crowd[0], PACE.crowd[1])); for (let i = 0; i < n; i++) spawnPax(S); }
+    }
+  }
 }
 function crowd(dt) {
   for (const S of G.stations) {
     const c = S.ix ? CAP_X : CAP;
-    if (S.wait.length > c) { if (S.oc === 0 || (S.oc < .5 && S.oc + dt / (FAIL_T * G.R.fail) >= .5)) { sfx('warn'); G.fx.push({ x: S.x, y: S.y, t: G.t }); } S.oc += dt / (FAIL_T * G.R.fail); } else S.oc = Math.max(0, S.oc - dt / (FAIL_T * G.R.fail * .75));
+    // the timer runs faster the further a station is over capacity: one extra rider waits FAIL_T
+    if (S.wait.length > c) { const r = (1 + G.R.pile * (S.wait.length - c - 1)) / (FAIL_T * G.R.fail); if (S.oc === 0 || (S.oc < .5 && S.oc + dt * r >= .5)) { sfx('warn'); G.fx.push({ x: S.x, y: S.y, t: G.t }); } S.oc += dt * r; } else S.oc = Math.max(0, S.oc - dt / (FAIL_T * G.R.fail * .75));
     if (S.oc >= 1) { if (G.relaxed) S.oc = 1; else { gameOver(S); return; } }
   }
 }
@@ -1176,7 +1199,7 @@ function snapshot() {
     return { line: L2.id, d: P2.stopD[bi], dir: (!P2.loop && bi === P2.st.length - 1) ? -1 : 1, v: 0, state: 'dwell', at: bi, tgt: bi, dwT: 0, act: .2, cars: T.cars - pend(T) + (inc.get(T) || 0), pax: [], to: null };
   });
   return { v: 1, map: G.m.id, relaxed: G.relaxed, pw: G.pw, ph: G.ph, t: G.t, day: G.day, speed: G.speed, lastSpeed: G.lastSpeed, score: G.score, nid: G.nid, linesOwned: G.linesOwned, inv,
-    crossTotal: G.crossTotal, nextStation: G.nextStation, specialsPlaced: G.specialsPlaced, modal: G.modal,
+    crossTotal: G.crossTotal, nextStation: G.nextStation, crowdT: G.crowdT, specialsPlaced: G.specialsPlaced, modal: G.modal,
     stations: G.stations.map(s => ({ id: s.id, x: s.x, y: s.y, shape: s.shape, wait: s.wait.map(p => p.dest), oc: s.oc, ix: s.ix, born: s.born, pt: s.pt })),
     lines: G.lines.filter(live).map(l => ({ id: l.id, ci: l.ci, st: l.st.map(x => x.id), loop: l.loop, flips: [...l.flips].map(([k, v]) => [k, +v]), keep: [...(l.keep || [])] })),
     trains: G.trains.filter(t => live(t.line) && t.leaving !== 'stock').map(t => ({ line: t.line.id, d: t.d, dir: t.dir, v: t.v, state: t.state, at: t.at, tgt: t.tgt, dwT: t.dwT, act: t.act, cars: t.cars - pend(t) + (inc.get(t) || 0), pax: t.pax.map(p => p.dest), to: t.leaving && t.leaving.line ? { line: t.leaving.line.id, x: t.leaving.x, y: t.leaving.y } : null })).concat(arrived) };
@@ -1185,7 +1208,7 @@ function restore(d) {
   if (!d || d.v !== 1) return false;
   const m = MAPS.find(x => x.id === d.map); if (!m) return false;
   startCity(d.map);
-  Object.assign(G, { relaxed: !!d.relaxed, pw: d.pw || PW, ph: d.ph || PH, t: d.t, day: d.day, score: d.score, nid: d.nid, linesOwned: d.linesOwned, inv: { ...d.inv }, crossTotal: d.crossTotal, nextStation: d.nextStation, specialsPlaced: d.specialsPlaced, lastSpeed: d.lastSpeed || 1 });
+  Object.assign(G, { relaxed: !!d.relaxed, pw: d.pw || PW, ph: d.ph || PH, t: d.t, day: d.day, score: d.score, nid: d.nid, linesOwned: d.linesOwned, inv: { ...d.inv }, crossTotal: d.crossTotal, nextStation: d.nextStation, crowdT: d.crowdT, specialsPlaced: d.specialsPlaced, lastSpeed: d.lastSpeed || 1 });
   G.stations = d.stations.map(s => ({ ...s, wait: s.wait.map(x => ({ dest: x })) }));
   const byId = new Map(G.stations.map(s => [s.id, s]));
   G.lines = d.lines.map(l => ({ id: l.id, ci: l.ci, st: l.st.map(i => byId.get(i)).filter(Boolean), loop: l.loop, flips: new Map((l.flips || []).map(f => Array.isArray(f) ? [f[0], +f[1]] : [f, 1])), keep: new Map(l.keep || []), shapeAt: new Map(), segs: [], hd: [], path: null, closing: false, sig: '' }));
@@ -1955,7 +1978,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) autos
 window.addEventListener('pagehide', autosave);
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
 window.UL = { menu() { if (!G) buildMenu(); }, get playing() { return !!G; }, saveStats, lifetime };
-window.__ul = { get G() { return G; }, start: startCity, snapshot, restore, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned++; else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
+window.__ul = { RULES, PACE, get G() { return G; }, start: startCity, snapshot, restore, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned++; else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
 })();
 
 </script>
