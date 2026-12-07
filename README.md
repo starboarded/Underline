@@ -18,7 +18,7 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
   Each step is harder: riders and stations arrive faster, crowds of riders turn up at one station at once, a station fails faster the more it overflows, special stations appear sooner, and the city gets busier every week from week 4. Sydney is the hardest. In every city, riders gather three times as fast at a station no line stops at, so a city left with no lines fails in the first week. Cities a player had already played before unlocks existed stay open. The table and the per-city rules are `UNLOCK` and `RULES` at the top of `game.js`; `COMING_SOON` sets how many "Coming soon" tiles the menu shows.
 - The view starts close in on the first stations and widens slowly as the next station comes due, so each new station appears on screen. It reaches the whole map at about 43 stations. Players can't zoom; the view fits any window size and orientation and follows resizes.
 - Standard mode ends when a station stays overcrowded too long; relaxed mode never ends.
-- Progress saves in the browser as you play.
+- Progress saves in the browser every 8 in-game hours (three times a day), whenever you pause, and when you go back to the main menu or leave the page.
 - Sign in with Google to keep your best standard-mode score for each city and appear on its leaderboard.
 - Settings (top right of the main menu) holds your username, lifetime minutes played and riders delivered, and the controls.
 

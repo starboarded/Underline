@@ -8,6 +8,7 @@ const cv = $('#game'), ctx = cv.getContext('2d');
 // ---------- tuning ----------
 const PW = 1400, PH = 875;            // playable area (world units)
 const DAY = 16;                       // seconds per in-game day at 1x
+const SAVE_EVERY = DAY / 3;           // autosave every 8 in-game hours
 const DAYN = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 // Line inks per city, in the order lines are handed out.
 const PALETTES = {
@@ -1090,12 +1091,16 @@ function countTime(real) {
   const running = G.speed > 0 && !G.paused && !G.modal;
   if (performance.now() - lastInput < (running ? 600000 : 120000)) stat.sec += Math.min(real, 1);
 }
+// The game saves every 8 in-game hours, whenever the player pauses (pause button, Space or the pause
+// menu), and on the way out: back to the main menu, or the page hidden or closed.
 function autosave() { saveStats(); const s = snapshot(); if (s) store.set('save', s); }
 function toMenu() { autosave(); G = null; drag = null; closeVeil(); $('#hud').hidden = true; $('#menu').hidden = false; buildMenu(); }
-function setSpeed(s) {
+function setSpeed(s, byPlayer = false) {
   if (!G) return;
+  const was = G.speed;
   G.speed = s; if (s) G.lastSpeed = s;
   ['sp0', 'sp1', 'sp2'].forEach((id, i) => $('#' + id).setAttribute('aria-pressed', String(i === s)));
+  if (byPlayer && was && !s) autosave();   // the player paused
 }
 function weekEnd() {
   G.inv.trains++;
@@ -1159,7 +1164,7 @@ function gameOver(S) {
 }
 function pauseMenu() {
   if (!G || G.over || G.modal) return;
-  G.paused = true;
+  G.paused = true; autosave();
   openVeil(`<h2>Paused</h2><p>${G.m.name}${G.relaxed ? ' (relaxed)' : ''}, ${G.score} riders so far.</p>
     <div class="row"><button class="btn pri" id="resume">Resume</button><button class="btn" id="restart">Restart</button><button class="btn" id="toCities">Main menu</button></div>
     <details class="ctl"><summary>Controls</summary><ul>${controlsHTML()}</ul></details>`);
@@ -1195,6 +1200,7 @@ $('#settingsBtn').onclick = openSettings;
 
 // ---------- simulation ----------
 function tick(dt) {
+  if (Math.floor((G.t + dt) / SAVE_EVERY) > Math.floor(G.t / SAVE_EVERY)) G.saveDue = true;   // saved after this frame's ticks
   G.t += dt;
   const day = Math.floor(G.t / DAY);
   if (day > G.day) { G.day = day; if (day % 7 === 0) weekEnd(); }
@@ -1500,7 +1506,7 @@ $('#inv').addEventListener('pointerdown', e => {
   const end = ev => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end); if (drag && drag.kind === 'item') endDrag(evPoint(ev)); };
   window.addEventListener('pointermove', mv); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
 });
-$('#sp0').onclick = () => setSpeed(0);
+$('#sp0').onclick = () => setSpeed(0, true);
 $('#sp1').onclick = () => setSpeed(1);
 $('#sp2').onclick = () => setSpeed(2);
 $('#menuBtn').onclick = pauseMenu;
@@ -1509,7 +1515,7 @@ $('#sndBtn').onclick = () => { SND.on = !SND.on; store.set('sound', SND.on); sou
 soundUI();
 window.addEventListener('keydown', e => {
   if (!G) { if (e.key === 'Escape') closeSettings(); return; }
-  if (e.code === 'Space' && !G.modal && !G.over && !G.paused) { e.preventDefault(); setSpeed(G.speed ? 0 : G.lastSpeed || 1); }
+  if (e.code === 'Space' && !G.modal && !G.over && !G.paused) { e.preventDefault(); setSpeed(G.speed ? 0 : G.lastSpeed || 1, true); }
   else if ((e.key === '1' || e.key === '2') && !G.modal && !G.over && !G.paused) setSpeed(+e.key);
   else if (e.key === 'Escape') { if (G.paused) { G.paused = false; closeVeil(); } else pauseMenu(); }
 });
@@ -1826,6 +1832,7 @@ function frame(ts) {
     if (!G.over && !G.modal && !G.paused && G.speed > 0) {
       let rem = dt * G.speed;
       while (rem > 1e-6 && !G.over && !G.modal) { const h = Math.min(rem, 1 / 60); tick(h); rem -= h; }
+      if (G.saveDue) { G.saveDue = false; autosave(); }
     } else {
       // stopped: a train an edit moved still settles onto its route, so it sits on what is drawn for it
       const k = Math.exp(-dt * 7); for (const T of G.trains) { T.vis.x *= k; T.vis.y *= k; }
@@ -1842,7 +1849,7 @@ function boot(data) {
   requestAnimationFrame(frame);
 }
 window.claude?.hot?.snapshot?.(() => ({ game: snapshot() }));
-setInterval(autosave, 10000);
+setInterval(saveStats, 10000);   // lifetime minutes and riders; the game itself saves on the schedule above autosave()
 document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
 window.addEventListener('pagehide', autosave);
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
