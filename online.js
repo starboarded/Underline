@@ -87,7 +87,7 @@ window.ULX = {
   best(id) { const r = user && me && mine[id]; return r ? { score: r.score, days: r.days } : null; },
   menu() {
     bar();
-    if (ls.get('mode') === 'relaxed' || !me) return;
+    if (!me) return;
     for (const b of document.querySelectorAll('.cityc[data-id]')) {
       const r = mine[b.dataset.id], loc = ls.get('best.' + b.dataset.id), sp = b.querySelector('.best');
       if (r && sp && (!loc || r.score >= loc.score)) sp.textContent += ` · #${r.rank} of ${r.players}`;
@@ -95,7 +95,7 @@ window.ULX = {
   },
   over(info) {
     flushStats();
-    last = { info, status: info.relaxed ? 'relaxed' : !sb ? 'down' : !user ? 'out' : me === null ? 'noname' : 'saving', el: null };
+    last = { info, status: !sb ? 'down' : !user ? 'out' : me === null ? 'noname' : 'saving', el: null };
     if (last.status !== 'saving') return;
     if (info.isBest) claim(info.city);
     const run = last;
@@ -131,8 +131,7 @@ function cardLine() {
   const box = last.el.querySelector('.olx'); if (!box) return;
   const { info, status } = last, name = cityName(info.city), r = mine[info.city];
   let h = '';
-  if (status === 'relaxed') h = "Relaxed games aren't ranked.";
-  else if (status === 'down') h = 'Leaderboards are unavailable right now.';
+  if (status === 'down') h = 'Leaderboards are unavailable right now.';
   else if (status === 'out') h = `<span>Sign in to save your best and see where you rank.</span>${SIGN_IN}`;
   else if (status === 'noname') h = `<span>Pick a username to join the ${esc(name)} leaderboard.</span><button class="btn pri" data-ol="rename">Choose a username</button>`;
   else if (status === 'saving') h = `Saving to the ${esc(name)} leaderboard…`;
@@ -173,7 +172,7 @@ async function submit(info) {
   return ok;
 }
 
-// Uploads local standard-mode bests (games played signed out, or that failed to upload) that beat the online ones.
+// Uploads local bests (games played signed out, or that failed to upload) that beat the online ones.
 async function sync() {
   if (!user || !me) return false;
   flushStats();
@@ -198,7 +197,7 @@ async function onSession(session) {
   const seq = ++sessionSeq;
   user = uid ? { id: uid } : null; me = undefined; mine = {}; admin = false;
   state = uid ? 'in' : 'out';
-  if (last && last.status !== 'relaxed' && !uid) last.status = 'out';
+  if (last && !uid) last.status = 'out';
   refresh();
   if (!uid) return;
   const { data, error } = await sb.from('players').select('id,username').eq('id', uid).maybeSingle();
@@ -266,7 +265,7 @@ function hide() {
 function openBoard(city) {
   if (city) lbCity = city;
   if (!MAPS.some(m => m.id === lbCity)) lbCity = MAPS[0] ? MAPS[0].id : 'london';
-  show('board', `<h2 id="olTitle">Leaderboard</h2><p class="olsub">Each player's best game in standard mode.</p>
+  show('board', `<h2 id="olTitle">Leaderboard</h2><p class="olsub">Each player's best game. Riders carried after continuing in relaxed mode don't count.</p>
     <div class="olcities" role="group" aria-label="City">${MAPS.map(m => `<button data-ol="city" data-city="${m.id}" aria-pressed="${m.id === lbCity}">${esc(m.name)}</button>`).join('')}</div>
     <div class="oltable" id="olTable" aria-live="polite"></div>
     <div class="row"><button class="btn pri" data-ol="close">Close</button>${state === 'out' ? SIGN_IN : ''}</div>`);
@@ -282,7 +281,7 @@ async function loadBoard() {
     .eq('game', GAME).eq('level', city).order('score', { ascending: false }).order('updated_at', { ascending: true }).limit(10);
   if (seq !== boardSeq || dialog !== 'board') return;
   if (error) { box.innerHTML = `<p class="olmsg">Couldn't load the leaderboard. <button class="linkbtn" data-ol="retry">Try again</button></p>`; return; }
-  if (!data.length) { box.innerHTML = `<p class="olmsg">No scores for ${esc(cityName(city))} yet. Finish a standard game there to set the first.</p>`; return; }
+  if (!data.length) { box.innerHTML = `<p class="olmsg">No scores for ${esc(cityName(city))} yet. Finish a game there to set the first.</p>`; return; }
   const uid = user && user.id, tr = (r, isMe) => `<tr${isMe ? ' class="me"' : ''}><td class="rk n">${r.rank}</td><td>${esc(r.username)}${isMe ? ' (you)' : ''}</td><td class="r n">${r.score}</td><td class="r">${weekOf(r.meta && r.meta.days)}</td></tr>`;
   let rows = data.map(r => tr(r, r.player_id === uid)).join('');
   const mr = me && mine[city];

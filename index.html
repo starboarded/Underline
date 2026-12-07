@@ -86,12 +86,6 @@ button{font:inherit;color:inherit}
 .brand h1{margin:0;font-size:clamp(36px,5vw,52px);line-height:1.05;letter-spacing:-.02em}
 .mhead p{margin:0;max-width:34em;color:var(--mute);font-size:17px}
 .mside{display:grid;gap:10px}
-.mode{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
-.mode button{height:40px;padding:0 16px;border:1.5px solid var(--ink);background:#fff;font-weight:600;cursor:pointer}
-.mode button:first-child{border-radius:9px 0 0 9px}.mode button:nth-child(2){border-radius:0 9px 9px 0;margin-left:-1.5px}
-.mode button[aria-pressed=true]{background:var(--ink);color:#fff}
-.mode button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
-.mode span{font-size:14px;color:var(--mute)}
 .ctl{margin-top:18px;border-top:1px solid var(--edge);padding-top:10px}
 .ctl summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center}
 .ctl ul{margin:6px 0 0;padding:0;list-style:none;max-height:42vh;overflow-y:auto}
@@ -121,7 +115,6 @@ button{font:inherit;color:inherit}
 .cityc.soon .nm{color:var(--mute)}
 .card .unl{display:flex;align-items:center;gap:8px;color:var(--ink)}
 .unl .lock{flex:none;color:#2E9D5B}
-@media(max-width:600px){.cityc.soon+.cityc.soon{display:none}}
 .acct{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;min-height:44px}
 #acctOnline{display:contents}
 .acct .who{font-size:15px;color:var(--mute);margin-right:4px}
@@ -170,8 +163,7 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
       <svg width="46" height="46" viewBox="0 0 46 46" aria-hidden="true"><path d="M8 6v18a15 15 0 0 0 30 0V6" fill="none" stroke="#E5412D" stroke-width="7" stroke-linecap="round"/><circle cx="8" cy="9" r="6" fill="#1A1F29" stroke="#fff" stroke-width="2.5"/><rect x="32" y="3" width="12" height="12" fill="#1A1F29" stroke="#fff" stroke-width="2.5"/></svg>
       <h1>Underline</h1>
     </div>
-    <div class="mside"><p>Real coastlines and rivers, your lines and trains. Keep every station moving, one week at a time.</p>
-    <div class="mode" id="mode" role="group" aria-label="Mode"><button data-mode="standard" aria-pressed="true">Standard</button><button data-mode="relaxed" aria-pressed="false">Relaxed</button><span>Relaxed: overcrowding never ends the game.</span></div></div>
+    <div class="mside"><p>Real coastlines and rivers, your lines and trains. Keep every station moving, one week at a time.</p></div>
   </div></header>
   <section class="band" style="padding-top:20px"><div class="grid" id="cities"></div></section>
   <template id="controls">
@@ -217,7 +209,7 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
 <div class="veil" id="veil" hidden><div class="card" id="card" role="dialog" aria-modal="true"></div></div>
 
 <script src="maps.js?v=254e2241"></script>
-<script src="game.js?v=72c482f1"></script>
-<!--online--><script src="online.js?v=0f1f1161"></script><!--/online-->
+<script src="game.js?v=f076af7a"></script>
+<!--online--><script src="online.js?v=be16c0cf"></script><!--/online-->
 </body>
 </html>

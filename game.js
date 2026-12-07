@@ -49,7 +49,7 @@ const RULES = {
   newyork:  {lines:3, trains:3, cross:4, speed:1.1,  spawn:1.2,  ramp:.15, burst:1, pile:.25, fail:.85, spDay:6, spGap:9,  special:['star','pentagon','cross','hexagon'], blurb:'Islands and rivers everywhere. Faster trains, big crowds, and busier every week.'},
   sydney:   {lines:3, trains:3, cross:3, speed:1,    spawn:1.2,  ramp:.25, burst:.8, pile:.2, fail:.85,  spDay:5, spGap:8,  special:['star','hexagon','cross','diamond'], blurb:'The harbour reaches far inland. The hardest city: it gets busier fastest of all.'},
 };
-// Cities open in order: a standard-mode score on one city opens the next.
+// Cities open in order: a score on one city opens the next (riders carried after continuing in relaxed mode don't count).
 const CITY_ORDER = ['london', 'paris', 'budapest', 'seattle', 'istanbul', 'hongkong', 'newyork', 'sydney'];
 const UNLOCK = {
   seattle:  { from: 'london',   score: 300 },
@@ -58,7 +58,7 @@ const UNLOCK = {
   newyork:  { from: 'istanbul', score: 450 },
   sydney:   { from: 'hongkong', score: 600 },
 };
-const COMING_SOON = 2;   // placeholder tiles for cities still to come
+const COMING_SOON = 1;   // placeholder tiles for cities still to come
 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -993,18 +993,20 @@ function spawnTick(dt) {
 }
 function crowd(dt) {
   for (const S of G.stations) {
+    if (G.relaxed) { S.oc = 0; continue; }   // relaxed: no overcrowding at all, so no timer, warning or overflow
     const c = S.ix ? CAP_X : CAP;
     // the timer runs faster the further a station is over capacity: one extra rider waits FAIL_T
     if (S.wait.length > c) { const r = (1 + G.R.pile * (S.wait.length - c - 1)) / (FAIL_T * G.R.fail); if (S.oc === 0 || (S.oc < .5 && S.oc + dt * r >= .5)) { sfx('warn'); G.fx.push({ x: S.x, y: S.y, t: G.t }); } S.oc += dt * r; } else S.oc = Math.max(0, S.oc - dt / (FAIL_T * G.R.fail * .75));
-    if (S.oc >= 1) { if (G.relaxed) S.oc = 1; else { gameOver(S); return; } }
+    if (S.oc >= 1) { gameOver(S); return; }
   }
 }
 
 // ---------- game flow ----------
-function startCity(id, relaxed = store.get('mode') === 'relaxed') {
+// Every game starts in standard mode; relaxed mode is only reached by continuing after a station overflows.
+function startCity(id) {
   const m = MAPS.find(x => x.id === id); if (!m) return;
   prepMap(m); COLORS = PALETTES[m.id] || PALETTES.london;
-  G = { m, R: RULES[m.id] || RULES.london, relaxed, t: 0, day: 0, speed: 1, lastSpeed: 1, over: null, modal: null, paused: false,
+  G = { m, R: RULES[m.id] || RULES.london, relaxed: false, t: 0, day: 0, speed: 1, lastSpeed: 1, over: null, modal: null, paused: false,
     stations: [], lines: [], trains: [], score: 0, nid: 1, fx: [], linesOwned: 0, inv: {}, crossTotal: 0,
     nextStation: 22, nextGap: 22, extraF: 0, viewMax: 0, routes: null, routesDirty: true, specialsPlaced: 0, segCache: new Map(), mask: null };
   G.linesOwned = G.R.lines; G.inv = { trains: G.R.trains, cars: 0, ix: 0 }; G.crossTotal = G.R.cross;
@@ -1060,12 +1062,12 @@ function restore(d) {
 }
 // Online features (online.js, GitHub Pages only) plug in through window.ULX; the game runs the same without it.
 const ULX = () => window.ULX || {};
-function bestOf(id, relaxed) {
-  const loc = store.get('best.' + id + (relaxed ? '.relaxed' : '')), on = relaxed ? null : ULX().best?.(id);
+function bestOf(id) {
+  const loc = store.get('best.' + id), on = ULX().best?.(id);
   return on && (!loc || on.score > loc.score) ? on : loc;
 }
 const cityName = id => (MAPS.find(m => m.id === id) || {}).name || id;
-// Open from the start, reached by score (in standard mode, on this browser or the signed-in account),
+// Open from the start, reached by score (before any relaxed continuation, on this browser or the signed-in account),
 // or already played before unlocks existed.
 function isUnlocked(id) {
   const u = UNLOCK[id];
@@ -1141,11 +1143,11 @@ function showWeek() {
 function gameOver(S) {
   G.over = { S, at: performance.now() }; sfx('over');
   store.set('save', null);
-  const bk = 'best.' + G.m.id + (G.relaxed ? '.relaxed' : ''), prev = bestOf(G.m.id, G.relaxed);
+  const bk = 'best.' + G.m.id, prev = bestOf(G.m.id);
   const rec = { score: G.score, days: Math.floor(G.t / DAY) };
   const isBest = !prev || G.score > prev.score;
   if (isBest) store.set(bk, rec);
-  const info = { city: G.m.id, name: G.m.name, score: G.score, days: rec.days, relaxed: G.relaxed, isBest };
+  const info = { city: G.m.id, name: G.m.name, score: G.score, days: rec.days, isBest };
   saveStats();
   ULX().over?.(info);
   setTimeout(() => {
@@ -1155,12 +1157,23 @@ function gameOver(S) {
       <div class="stat">${G.score}</div><p>riders carried in ${wk} week${wk === 1 ? '' : 's'} and ${dd} day${dd === 1 ? '' : 's'}${isBest ? ', a new best for ' + G.m.name : prev ? ' (best ' + prev.score + ')' : ''}.
       ${G.stations.length} stations, ${G.lines.filter(l => !l.closing).length} lines, ${G.trains.length + G.inv.trains} trains.</p>
       ${G.newly ? `<p class="unl"><svg class="lock" width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><rect x="1.5" y="7.5" width="13" height="9.5" rx="2" fill="currentColor"/><path d="M4.5 7.5V5a3.5 3.5 0 0 1 7 0" fill="none" stroke="currentColor" stroke-width="2"/></svg><span><b>${G.newly.map(cityName).join(' and ')} unlocked.</b> Find ${G.newly.length > 1 ? 'them' : 'it'} in the main menu.</span></p>` : ''}
-      <div class="row"><button class="btn pri" id="again">Play again</button><button class="btn" id="toCities">Main menu</button></div>`);
-    $('#again').onclick = () => startCity(G.m.id, G.relaxed);
+      <div class="row"><button class="btn pri" id="again">Play again</button><button class="btn" id="relax">Continue in relaxed mode</button><button class="btn" id="toCities">Main menu</button></div>
+      <p class="small">Relaxed mode keeps this network running with no overcrowding. Riders carried from then on don't go on a leaderboard or count toward unlocking cities.</p>`);
+    $('#again').onclick = () => startCity(G.m.id);
+    $('#relax').onclick = continueRelaxed;
     $('#toCities').onclick = toMenu;
     $('#again').focus();
     ULX().card?.($('#card'), info);
   }, 1600);
+}
+// After a station overflows: the same network carries on and no station can overflow again. The score at the
+// overflow is the one that was ranked and saved as a best; what is carried after it isn't ranked and unlocks nothing.
+function continueRelaxed() {
+  if (!G || !G.over) return;
+  G.relaxed = true; G.over = null; G.fx = [];
+  for (const S of G.stations) S.oc = 0;
+  closeVeil(); hudDirty = true;
+  autosave();
 }
 function pauseMenu() {
   if (!G || G.over || G.modal) return;
@@ -1169,7 +1182,7 @@ function pauseMenu() {
     <div class="row"><button class="btn pri" id="resume">Resume</button><button class="btn" id="restart">Restart</button><button class="btn" id="toCities">Main menu</button></div>
     <details class="ctl"><summary>Controls</summary><ul>${controlsHTML()}</ul></details>`);
   $('#resume').onclick = () => { G.paused = false; closeVeil(); };
-  $('#restart').onclick = () => startCity(G.m.id, G.relaxed);
+  $('#restart').onclick = () => startCity(G.m.id);
   $('#toCities').onclick = toMenu;
   $('#resume').focus();
 }
@@ -1798,22 +1811,19 @@ function buildMenu() {
   const g = $('#cities'), sv = store.get('save'), sm = sv && MAPS.find(m => m.id === sv.map);
   const resume = sm ? `<div class="cityc resume" data-resume="1"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">Resume ${sm.name}</span><span class="ct">Saved game${sv.relaxed ? ', relaxed' : ''}: week ${Math.floor(sv.day / 7) + 1}, ${DAYN[sv.day % 7]}</span><span class="blurb">${sv.score} riders so far on ${sv.lines.length} line${sv.lines.length === 1 ? '' : 's'}.</span>
     <span class="rbtns"><button class="btn pri" data-act="resume">Resume</button><button class="btn" data-act="restart">Restart</button></span></span></div>` : '';
-  const rx = store.get('mode') === 'relaxed';
   const cities = CITY_ORDER.map(id => MAPS.find(m => m.id === id)).filter(Boolean).concat(MAPS.filter(m => !CITY_ORDER.includes(m.id)));
   g.innerHTML = resume + cities.map(m => {
-    const R = RULES[m.id] || RULES.london, b = bestOf(m.id, rx);
+    const R = RULES[m.id] || RULES.london, b = bestOf(m.id);
     if (!isUnlocked(m.id)) {
-      const u = UNLOCK[m.id], fb = bestOf(u.from, false);
+      const u = UNLOCK[m.id], fb = bestOf(u.from);
       return `<div class="cityc locked" data-locked="${m.id}"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">${LOCK}${m.name}</span><span class="ct">${m.country}</span><span class="blurb">${R.blurb}</span><span class="best">Score ${u.score} in ${cityName(u.from)} to unlock${fb ? ` (your best there: ${fb.score})` : ''}.</span></span></div>`;
     }
-    return `<button class="cityc" data-id="${m.id}"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">${m.name}</span><span class="ct">${m.country}</span><span class="blurb">${R.blurb}</span><span class="best">${b ? (rx ? 'Relaxed best: ' : 'Best: ') + b.score + ' riders' : rx ? 'Not played in relaxed mode' : 'Not played yet'}</span></span></button>`;
+    return `<button class="cityc" data-id="${m.id}"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">${m.name}</span><span class="ct">${m.country}</span><span class="blurb">${R.blurb}</span><span class="best">${b ? 'Best: ' + b.score + ' riders' : 'Not played yet'}</span></span></button>`;
   }).join('') + '<div class="cityc soon"><div class="soonart" aria-hidden="true"><svg viewBox="0 0 160 90"><path d="M14 68h44l28-28h60" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-dasharray="2 12"/><circle cx="14" cy="68" r="8" fill="none" stroke="currentColor" stroke-width="4"/><rect x="78" y="32" width="16" height="16" fill="none" stroke="currentColor" stroke-width="4"/><path d="M146 30l9 16h-18z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/></svg></div><span class="tx"><span class="nm">Coming soon</span><span class="blurb">More cities are on the way.</span></span></div>'.repeat(COMING_SOON);
-  const mode = rx ? 'relaxed' : 'standard';
-  document.querySelectorAll('#mode button').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); b.onclick = () => { store.set('mode', b.dataset.mode); buildMenu(); }; });
   const rb = g.querySelector('[data-resume]');
   if (rb) {
     rb.querySelector('[data-act=resume]').onclick = () => { if (!restore(store.get('save'))) { store.set('save', null); buildMenu(); } };
-    rb.querySelector('[data-act=restart]').onclick = () => { store.set('save', null); startCity(sm.id, !!sv.relaxed); };
+    rb.querySelector('[data-act=restart]').onclick = () => { store.set('save', null); startCity(sm.id); };
     drawPreview(rb.querySelector('canvas'), sm);
   }
   g.querySelectorAll('.cityc[data-id]').forEach(b => {

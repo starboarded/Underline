@@ -5,7 +5,7 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 **Play:** https://starboarded.github.io/Underline/
 
 - Eight cities with real coastlines and rivers (GSHHG coastlines, WDBII rivers, via basemap-data-hires).
-- London, Paris and Budapest are open from the start. A standard-mode score opens the next city:
+- London, Paris and Budapest are open from the start. A score on one city opens the next:
 
   | Score | On | Opens |
   | --- | --- | --- |
@@ -17,9 +17,9 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 
   Each step is harder: riders and stations arrive faster, crowds of riders turn up at one station at once, a station fails faster the more it overflows, special stations appear sooner, and the city gets busier every week from week 4. Sydney is the hardest. In every city, riders gather three times as fast at a station no line stops at, so a city left with no lines fails in the first week. Cities a player had already played before unlocks existed stay open. The table and the per-city rules are `UNLOCK` and `RULES` at the top of `game.js`; `COMING_SOON` sets how many "Coming soon" tiles the menu shows.
 - The view starts close in on the first stations and widens slowly as the next station comes due, so each new station appears on screen. It reaches the whole map at about 43 stations. Players can't zoom; the view fits any window size and orientation and follows resizes.
-- Standard mode ends when a station stays overcrowded too long; relaxed mode never ends.
+- A game ends when a station stays overcrowded too long. The player can then continue the same network in relaxed mode, where there is no overcrowding; riders carried after that don't go on a leaderboard or count toward unlocking cities.
 - Progress saves in the browser every 8 in-game hours (three times a day), whenever you pause, and when you go back to the main menu or leave the page.
-- Sign in with Google to keep your best standard-mode score for each city and appear on its leaderboard.
+- Sign in with Google to keep your best score for each city and appear on its leaderboard.
 - Settings (top right of the main menu) holds your username, lifetime minutes played and riders delivered, and the controls.
 
 ## Files
@@ -60,7 +60,7 @@ Anyone can read the leaderboards. Signed-in people can only write their own rows
 
 Scores are reported by the player's browser, so a determined player could send a made-up score. The database rejects Underline scores that are impossible for the length of the game (more than 2 × (days + 5)² riders) but cannot catch a plausible fake. To remove a score, delete its row in the Supabase table editor.
 
-Only standard-mode games are ranked. A best set while signed out is uploaded the next time you sign in on that browser.
+A game is ranked by its score when the station overflowed; riders carried after continuing in relaxed mode don't count. A best set while signed out is uploaded the next time you sign in on that browser.
 
 ## Lifetime stats and admins
 
