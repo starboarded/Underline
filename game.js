@@ -453,7 +453,8 @@ function sideScore(L, A, B) {
   walk(ia, -step, rA);   // before A, back toward where the line came from
   return score;
 }
-// A loop's one T: at the stop where it was closed, square to the line, pointing out of the bend.
+// A loop's one T: at the stop where it was closed, square to the line and pointing out of the bend,
+// snapped to the nearest 45°; placeStubs turns it further if that way is taken.
 function loopTee(L, segs) {
   const st = L.st, n = st.length, A = st[0];
   const f = segs[0].pts[0], g = segs[segs.length - 1].pts.at(-1), bx = (f[0] + g[0]) / 2, by = (f[1] + g[1]) / 2;
@@ -468,66 +469,96 @@ function loopTee(L, segs) {
     out = nx * (A.x - cx) + ny * (A.y - cy);
   }
   if (out < 0) { nx = -nx; ny = -ny; }
-  return { end: 'loop', x: bx, y: by, ux: nx, uy: ny, tx: bx + nx * HANDLE, ty: by + ny * HANDLE, u1, u2 };
+  return { L, end: 'loop', S: A, p0: [bx, by], a: dirOf(nx, ny), u1, u2 };
 }
-// Line ends. A T carries straight on from its line where that way is free. Otherwise it turns 45° at
-// a time to a direction no link, loop or other T at that stop uses, leaning toward the side of the
-// bundle its line sits on, so ends that share a stop fan out instead of lying on top of each other.
-const STUB_COST = [0, 1, 3, 8];
+// Line ends and loops get a T (a tail with a bar) that players grab. A line end's T carries straight
+// on from its line; a loop's T points out of the bend. Every T points along one of the eight 45°
+// directions, and none may touch a line, another T or another station: where its own way is taken,
+// it turns 45° at a time, leaning toward the side of the bundle its line sits on. Where every way is
+// taken (a crowded stop), it goes the way least of it is covered.
+const STUB_COST = [0, 1, 3, 8], T_CLEAR = GAP + .4, T_BAR = 9, T_FROM = ST_R + 3, T_STEP = 3;
 const dirOf = (x, y) => m8(Math.round(Math.atan2(y, x) / (Math.PI / 4)));
-function segsCross(a, b, c, d) {
-  const o = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
-  return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
+// A T as two segments, the shaft beyond the station and the bar across its tip, plus points along both
+// every few pixels (how much of a T is covered is counted at these).
+function teeParts(p0, k, len = HANDLE) {
+  const [ux, uy] = DIR[k], tip = [p0[0] + ux * len, p0[1] + uy * len];
+  const parts = [[[p0[0] + ux * T_FROM, p0[1] + uy * T_FROM], tip], [[tip[0] - uy * T_BAR, tip[1] + ux * T_BAR], [tip[0] + uy * T_BAR, tip[1] - ux * T_BAR]]];
+  const pts = [];
+  for (const [p, q] of parts) {
+    const n = Math.max(1, Math.round(Math.hypot(q[0] - p[0], q[1] - p[1]) / T_STEP));
+    for (let i = 0; i <= n; i++) pts.push([p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n]);
+  }
+  return { k, tip, parts, pts };
+}
+// How much of T lies too near the segments in segs: the depth past T_CLEAR at each point, summed.
+function teeCover(T, segs) {
+  let c = 0;
+  for (const [x, y] of T.pts) {
+    let d = T_CLEAR;
+    for (const [p, q] of segs) d = Math.min(d, distSeg(x, y, p[0], p[1], q[0], q[1]));
+    c += T_CLEAR - d;
+  }
+  return c * T_STEP;
 }
 function placeStubs(reqs) {
+  // everything a T must keep clear of: every link of every line, and the stations
+  const legs = [];
+  for (const L of G.lines) if (valid(L) && !L.closing) for (const g of L.segs) for (let i = 0; i < g.pts.length - 1; i++) {
+    const a = g.pts[i], b = g.pts[i + 1];
+    legs.push({ a, b, x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) });
+  }
+  const placed = [];
+  const clash = (S, T) => {     // how much of T is covered by lines, placed Ts and other stations
+    const R = HANDLE + T_BAR + T_CLEAR, cx = T.tip[0], cy = T.tip[1], near = [];
+    for (const g of legs) if (!(g.x1 < cx - R || g.x0 > cx + R || g.y1 < cy - R || g.y0 > cy + R)) near.push([g.a, g.b]);
+    for (const o of placed) if (Math.abs(o.tip[0] - cx) < 2 * R && Math.abs(o.tip[1] - cy) < 2 * R) near.push(...o.parts);
+    let c = teeCover(T, near);
+    for (const Q of G.stations) if (Q !== S && Math.abs(Q.x - cx) < R + ST_R && Math.abs(Q.y - cy) < R + ST_R)
+      for (const [x, y] of T.pts) c += Math.max(0, ST_R + 5 - Math.hypot(Q.x - x, Q.y - y)) * T_STEP;
+    return c;
+  };
   const byS = new Map();
   for (const r of reqs) { if (!byS.has(r.S)) byS.set(r.S, []); byS.get(r.S).push(r); }
-  for (const [S, rs] of byS) {
-    const used = new Set();
-    for (const L of G.lines) {
-      if (!valid(L)) continue;
-      const st = L.st, n = st.length;
-      for (let i = 0; i < n; i++) {
-        if (st[i] !== S) continue;
-        const prev = i > 0 ? st[i - 1] : L.loop ? st[n - 1] : null, next = i < n - 1 ? st[i + 1] : L.loop ? st[0] : null;
-        if (prev) used.add(leaveIdx(L, S, prev));
-        if (next) used.add(leaveIdx(L, S, next));
-      }
-      if (L.loop && st[0] === S) for (const h of L.hd) if (h.end === 'loop') used.add(dirOf(h.ux, h.uy));
-    }
+  // stations with the most Ts choose first, then in a fixed order so a T doesn't flicker between redraws
+  const groups = [...byS].sort((x, y) => y[1].length - x[1].length || x[0].id - y[0].id);
+  for (const [S, rs] of groups) {
     for (const r of rs) {
-      const [ux, uy] = DIR[r.a], side = Math.sign(ux * (r.p0[1] - S.y) - uy * (r.p0[0] - S.x));
+      const [ux, uy] = DIR[r.a], side = r.end === 'loop' ? 0 : Math.sign(ux * (r.p0[1] - S.y) - uy * (r.p0[0] - S.x));
       r.opts = [];
       for (let k = 0; k < 8; k++) {
         const t = m8(k - r.a), dev = Math.min(t, 8 - t);
-        if (dev === 4 || used.has(k)) continue;
-        const tip = [r.p0[0] + DIR[k][0] * HANDLE, r.p0[1] + DIR[k][1] * HANDLE];
-        let c = STUB_COST[dev] + (dev && side && (t < 4 ? 1 : -1) !== side ? .4 : 0);
-        for (const Q of G.stations) if (Q !== S && Math.hypot(Q.x - tip[0], Q.y - tip[1]) < ST_R + 10) c += 2;
-        r.opts.push({ k, c, tip });
+        if (dev === 4) continue;                       // never back along its own line or into its loop
+        // full length if any way is clear; a shorter T only where every way is taken at full length
+        for (const len of [HANDLE, HANDLE * .72]) {
+          const T = teeParts(r.p0, k, len);
+          T.c = STUB_COST[dev] + (dev && side && (t < 4 ? 1 : -1) !== side ? .4 : 0) + (len < HANDLE ? 20 : 0);
+          T.hit = clash(S, T);
+          r.opts.push(T);
+        }
       }
-      if (!r.opts.length) r.opts.push({ k: r.a, c: 0, tip: [r.p0[0] + ux * HANDLE, r.p0[1] + uy * HANDLE] });
-      r.opts.sort((x, y) => x.c - y.c);
+      r.opts.sort((x, y) => (x.hit > .01) - (y.hit > .01) || x.c - y.c || x.hit - y.hit);
     }
-    // Cheapest set of distinct, non-crossing directions; a stop rarely has more than three ends.
-    const order = rs.slice().sort((x, y) => x.opts.length - y.opts.length), pick = [];
-    let best = null, bc = Infinity;
-    const fits = (r, o) => pick.every((q, j) => {
-      const t = m8(q.k - o.k);
-      return t !== 0 && !segsCross(order[j].p0, q.tip, r.p0, o.tip);
-    });
-    const near = o => pick.reduce((s, q) => { const t = m8(q.k - o.k); return s + (t === 1 || t === 7 ? .6 : 0); }, 0);
+    // the cheapest set of clear directions for this stop's Ts; failing that, the least overlap
+    const order = rs.slice().sort((x, y) => x.opts.filter(o => o.hit <= .01).length - y.opts.filter(o => o.hit <= .01).length);
+    const pick = []; let best = null, bc = Infinity;
+    const between = T => pick.length ? teeCover(T, pick.flatMap(o => o.parts)) : 0;
     const dfs = (i, c) => {
       if (c >= bc) return;
       if (i === order.length) { bc = c; best = pick.slice(); return; }
-      const r = order[i]; let any = false;
-      for (const o of r.opts) if (fits(r, o)) { any = true; pick.push(o); dfs(i + 1, c + o.c + near(o)); pick.pop(); if (order.length > 5) break; }
-      if (!any) { pick.push(r.opts[0]); dfs(i + 1, c + r.opts[0].c + 20); pick.pop(); }   // nowhere clear: overlap rather than vanish
+      for (const o of order[i].opts) {
+        if (pick.some(q => q.k === o.k)) continue;
+        if (order.length > 4 && o.c >= 20) continue;          // keep a crowded stop's search small
+        const hit = o.hit + between(o);
+        pick.push(o); dfs(i + 1, c + o.c + 1000 * hit); pick.pop();
+      }
     };
     dfs(0, 0);
     order.forEach((r, i) => {
-      const o = best ? best[i] : r.opts[0], [ux, uy] = DIR[o.k];
-      r.L.hd.push({ end: r.end, x: r.p0[0], y: r.p0[1], ux, uy, tx: o.tip[0], ty: o.tip[1] });
+      const T = best ? best[i] : r.opts[0], [ux, uy] = DIR[T.k];
+      placed.push(T);
+      const h = { end: r.end, x: r.p0[0], y: r.p0[1], ux, uy, tx: T.tip[0], ty: T.tip[1] };
+      if (r.end === 'loop') { h.u1 = r.u1; h.u2 = r.u2; }
+      r.L.hd.push(h);
     });
   }
 }
@@ -567,7 +598,7 @@ function rebuildAll() {
       const n = L.st.length;
       stubs.push({ L, end: 'head', S: L.st[0], p0: segs[0].pts[0], a: m8(leaveIdx(L, L.st[0], L.st[1]) + 4) });
       stubs.push({ L, end: 'tail', S: L.st[n - 1], p0: segs[segs.length - 1].pts.at(-1), a: m8(leaveIdx(L, L.st[n - 1], L.st[n - 2]) + 4) });
-    } else L.hd.push(loopTee(L, segs));
+    } else stubs.push(loopTee(L, segs));
   }
   placeStubs(stubs);
   for (const T of G.trains) if (T.line.changed && old.has(T)) remap(T, old.get(T));
@@ -833,7 +864,19 @@ function alight(p, L, i, nx) {
 }
 
 // ---------- spawning ----------
-function regionF() { return 0.45 + 0.55 * smooth(clamp(G.t / DAY / 63, 0, 1)); }
+// The view and the region where stations appear are the same box, a share f of the play area, centred
+// on the map. It is sized for the stations there are, plus a share of one more that grows as the next
+// station comes due, so the view widens slowly and the new station appears inside what is already on
+// screen. It never shrinks; it reaches the whole play area at about VIEW_N stations.
+const VIEW_N = 43, VIEW_MIN = .22;
+function viewF() {
+  const gap = G.nextGap || 22, due = clamp(1 - G.nextStation / gap, 0, 1);
+  let f = Math.sqrt((G.stations.length + due) / VIEW_N) + (G.extraF || 0);
+  for (const S of G.stations) f = Math.max(f, (Math.abs(S.x) + 24) * 2 / G.pw, (Math.abs(S.y) + 20) * 2 / G.ph);   // keeps the first stations and older saves in view
+  G.viewMax = Math.max(G.viewMax || 0, clamp(f, VIEW_MIN, 1));
+  return G.viewMax;
+}
+const regionF = viewF;
 // Land inside the play area for region f, split into banks: pieces of land that water separates.
 // Cached per region size; small slivers don't count as a bank.
 function banksFor(f) {
@@ -905,7 +948,7 @@ function addStation(shape, f) {
   const rf = f ?? regionF();
   let spot = findSpot(rf, pickBank(rf));
   if (!spot) spot = findSpot(rf);
-  if (!spot && f) spot = findSpot(Math.min(1, f + .2));
+  if (!spot && f) spot = findSpot(Math.min(1, f + .2));   // only the first stations pass f
   if (!spot) return null;
   const S = { id: G.nid++, x: spot.x, y: spot.y, shape, wait: [], oc: 0, ix: false, born: G.t, pt: rnd(3, 8) };
   G.stations.push(S); G.routesDirty = true; if (G.t > 0) sfx('station', shape); return S;
@@ -926,7 +969,11 @@ const busier = days => Math.min(3, 1 + G.R.ramp * Math.max(0, days - 21) / 7);
 function spawnTick(dt) {
   const days = G.t / DAY, k = G.R.spawn * busier(days);
   G.nextStation -= dt;
-  if (G.nextStation <= 0) { addStation(pickShape()); G.nextStation = rnd(.8, 1.2) * lerp(30, 19, clamp(days / 70, 0, 1)) / k; }
+  if (G.nextStation <= 0) {
+    const had = G.specialsPlaced;
+    if (addStation(pickShape())) G.nextGap = G.nextStation = rnd(.8, 1.2) * lerp(30, 19, clamp(days / 70, 0, 1)) / k;
+    else { G.specialsPlaced = had; G.extraF = (G.extraF || 0) + .01; G.nextStation = 1; G.nextGap = 0; }   // no room in view: widen a little, try again
+  }
   const mean = lerp(PACE.m0, PACE.m1, clamp(days / 84, 0, 1)) / k;
   // riders gather faster where no line stops yet: leaving stations unconnected doesn't pay
   const on = new Set(); for (const L of G.lines) if (!L.closing) for (const S of L.st) on.add(S);
@@ -957,11 +1004,11 @@ function startCity(id, relaxed = store.get('mode') === 'relaxed') {
   prepMap(m); COLORS = PALETTES[m.id] || PALETTES.london;
   G = { m, R: RULES[m.id] || RULES.london, relaxed, t: 0, day: 0, speed: 1, lastSpeed: 1, over: null, modal: null, paused: false,
     stations: [], lines: [], trains: [], score: 0, nid: 1, fx: [], linesOwned: 0, inv: {}, crossTotal: 0,
-    nextStation: 22, routes: null, routesDirty: true, specialsPlaced: 0, segCache: new Map(), mask: null };
+    nextStation: 22, nextGap: 22, extraF: 0, viewMax: 0, routes: null, routesDirty: true, specialsPlaced: 0, segCache: new Map(), mask: null };
   G.linesOwned = G.R.lines; G.inv = { trains: G.R.trains, cars: 0, ix: 0 }; G.crossTotal = G.R.cross;
   const tall = innerHeight > innerWidth * 1.15; G.pw = tall ? 900 : PW; G.ph = tall ? 1400 : PH;
   G.mask = buildMask(m);
-  for (const sh of shuffle(COMMON.slice())) addStation(sh, .3);
+  for (const sh of shuffle(COMMON.slice())) addStation(sh, VIEW_MIN);
   drag = null; cam.ready = false; hudDirty = true;
   $('#menu').hidden = true; $('#hud').hidden = false; closeVeil();
   $('#cityName').textContent = m.name;
@@ -983,7 +1030,7 @@ function snapshot() {
     return { line: L2.id, d: P2.stopD[bi], dir: (!P2.loop && bi === P2.st.length - 1) ? -1 : 1, v: 0, state: 'dwell', at: bi, tgt: bi, dwT: 0, act: .2, cars: T.cars - pend(T) + (inc.get(T) || 0), pax: [], to: null };
   });
   return { v: 1, map: G.m.id, relaxed: G.relaxed, pw: G.pw, ph: G.ph, t: G.t, day: G.day, speed: G.speed, lastSpeed: G.lastSpeed, score: G.score, nid: G.nid, linesOwned: G.linesOwned, inv,
-    crossTotal: G.crossTotal, nextStation: G.nextStation, crowdT: G.crowdT, specialsPlaced: G.specialsPlaced, modal: G.modal,
+    crossTotal: G.crossTotal, nextStation: G.nextStation, nextGap: G.nextGap, extraF: G.extraF, viewMax: G.viewMax, crowdT: G.crowdT, specialsPlaced: G.specialsPlaced, modal: G.modal,
     stations: G.stations.map(s => ({ id: s.id, x: s.x, y: s.y, shape: s.shape, wait: s.wait.map(p => p.dest), oc: s.oc, ix: s.ix, born: s.born, pt: s.pt })),
     lines: G.lines.filter(live).map(l => ({ id: l.id, ci: l.ci, st: l.st.map(x => x.id), loop: l.loop, flips: [...l.flips].map(([k, v]) => [k, +v]), keep: [...(l.keep || [])] })),
     trains: G.trains.filter(t => live(t.line) && t.leaving !== 'stock').map(t => ({ line: t.line.id, d: t.d, dir: t.dir, v: t.v, state: t.state, at: t.at, tgt: t.tgt, dwT: t.dwT, act: t.act, cars: t.cars - pend(t) + (inc.get(t) || 0), pax: t.pax.map(p => p.dest), to: t.leaving && t.leaving.line ? { line: t.leaving.line.id, x: t.leaving.x, y: t.leaving.y } : null })).concat(arrived) };
@@ -992,7 +1039,7 @@ function restore(d) {
   if (!d || d.v !== 1) return false;
   const m = MAPS.find(x => x.id === d.map); if (!m) return false;
   startCity(d.map);
-  Object.assign(G, { relaxed: !!d.relaxed, pw: d.pw || PW, ph: d.ph || PH, t: d.t, day: d.day, score: d.score, nid: d.nid, linesOwned: d.linesOwned, inv: { ...d.inv }, crossTotal: d.crossTotal, nextStation: d.nextStation, crowdT: d.crowdT, specialsPlaced: d.specialsPlaced, lastSpeed: d.lastSpeed || 1 });
+  Object.assign(G, { relaxed: !!d.relaxed, pw: d.pw || PW, ph: d.ph || PH, t: d.t, day: d.day, score: d.score, nid: d.nid, linesOwned: d.linesOwned, inv: { ...d.inv }, crossTotal: d.crossTotal, nextStation: d.nextStation, nextGap: d.nextGap || 22, extraF: d.extraF || 0, viewMax: d.viewMax || 0, crowdT: d.crowdT, specialsPlaced: d.specialsPlaced, lastSpeed: d.lastSpeed || 1 });
   G.stations = d.stations.map(s => ({ ...s, wait: s.wait.map(x => ({ dest: x })) }));
   const byId = new Map(G.stations.map(s => [s.id, s]));
   G.lines = d.lines.map(l => ({ id: l.id, ci: l.ci, st: l.st.map(i => byId.get(i)).filter(Boolean), loop: l.loop, flips: new Map((l.flips || []).map(f => Array.isArray(f) ? [f[0], +f[1]] : [f, 1])), keep: new Map(l.keep || []), shapeAt: new Map(), segs: [], hd: [], path: null, closing: false, sig: '' }));
@@ -1161,10 +1208,14 @@ function resize() {
   DPR = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight;
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
 }
+// The view: the region box fitted between the HUD's top and bottom panels (smaller on phones and short
+// screens, see index.html), never closer than CAM_MAX so the first few stations aren't blown up on big screens.
+const CAM_MAX = 2.5;
 function camGoal() {
-  const f = regionF(), narrow = W < 640, top = narrow ? 70 : 80, bot = narrow ? 124 : 84, side = 14;
+  const f = regionF(), narrow = W <= 640, short = !narrow && H <= 500;
+  const top = narrow ? 70 : short ? 62 : 80, bot = narrow ? 124 : short ? 66 : 84, side = 14;
   const aw = Math.max(100, W - side * 2), ah = Math.max(100, H - top - bot);
-  return { s: Math.min(aw / (G.pw * f + 30), ah / (G.ph * f + 30)), ox: W / 2, oy: top + ah / 2 };
+  return { s: Math.min(CAM_MAX, aw / (G.pw * f + 30), ah / (G.ph * f + 30)), ox: W / 2, oy: top + ah / 2 };
 }
 function updCam(dt) {
   const g = camGoal();
@@ -1462,6 +1513,10 @@ window.addEventListener('keydown', e => {
   else if (e.key === 'Escape') { if (G.paused) { G.paused = false; closeVeil(); } else pauseMenu(); }
 });
 window.addEventListener('resize', resize);
+// The view sizes itself, so a game can't be zoomed: no trackpad pinch or ctrl+wheel, no Safari gesture
+// zoom (pinching the map is already off through touch-action).
+window.addEventListener('wheel', e => { if (G && e.ctrlKey) e.preventDefault(); }, { passive: false });
+for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, e => { if (G) e.preventDefault(); }, { passive: false });
 
 // ---------- HUD ----------
 let toastT = 0;
@@ -1762,5 +1817,5 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) autos
 window.addEventListener('pagehide', autosave);
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
 window.UL = { menu() { if (!G) buildMenu(); }, get playing() { return !!G; }, saveStats, lifetime };
-window.__ul = { RULES, PACE, get G() { return G; }, start: startCity, snapshot, restore, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned++; else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
+window.__ul = { RULES, PACE, get G() { return G; }, start: startCity, snapshot, restore, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned++; else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, updCam, viewF, teeParts, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
 })();
