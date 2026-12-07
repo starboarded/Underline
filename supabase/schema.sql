@@ -3,12 +3,15 @@
 -- Run this once in the Supabase SQL editor (SQL Editor > New query > paste > Run).
 -- It is safe to run again after edits: every statement replaces what it creates.
 --
--- players      one row per signed-in person; the username is what leaderboards show.
--- scores       one row per player, game and level, holding that player's best.
--- leaderboard  scores with usernames, rank and player count, per game and level.
+-- players       one row per signed-in person; the username is what leaderboards show.
+-- scores        one row per player, game and level, holding that player's best.
+-- leaderboard   scores with usernames, rank and player count, per game and level.
+-- player_stats  time played and riders delivered per player and game, and when they last played.
+-- admins        accounts that may see everyone's stats.
 --
 -- Anyone can read usernames and scores. Signed-in people can only write their own rows.
 -- A score only ever goes up: a lower score sent later changes nothing.
+-- Stats only grow, through add_play(), and only their owner and admins can read them.
 
 create table if not exists public.players (
   id uuid primary key references auth.users (id) on delete cascade,
@@ -123,3 +126,74 @@ grant select on public.players, public.scores, public.leaderboard to anon, authe
 grant insert, delete on public.players to authenticated;
 grant update (username) on public.players to authenticated;
 grant insert, update, delete on public.scores to authenticated;
+
+-- ---------- lifetime stats and admins ----------
+
+create table if not exists public.player_stats (
+  player_id uuid not null references public.players (id) on delete cascade,
+  game text not null,
+  seconds bigint not null default 0,
+  riders bigint not null default 0,
+  last_played timestamptz,
+  primary key (player_id, game),
+  constraint stats_game_format check (game ~ '^[a-z0-9-]{1,32}$'),
+  constraint stats_not_negative check (seconds >= 0 and riders >= 0)
+);
+
+create table if not exists public.admins (
+  player_id uuid primary key references public.players (id) on delete cascade
+);
+
+-- True for the signed-in account if it is an admin. Runs with the owner's rights so policies can
+-- use it without letting anyone read the admins table.
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.admins where player_id = (select auth.uid()));
+$$;
+
+-- The only way to change stats: add the time and riders from a stretch of play to your own row.
+-- Each call is limited to a day of play and a believable number of riders for that time.
+create or replace function public.add_play(p_game text, p_seconds integer, p_riders integer) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'sign in to record play';
+  end if;
+  if p_seconds is null or p_riders is null or p_seconds < 0 or p_seconds > 86400
+     or p_riders < 0 or p_riders > 30 * p_seconds + 50 then
+    raise exception 'implausible play: % seconds, % riders', p_seconds, p_riders;
+  end if;
+  insert into public.player_stats as s (player_id, game, seconds, riders, last_played)
+  values (uid, p_game, p_seconds, p_riders, now())
+  on conflict (player_id, game) do update
+    set seconds = s.seconds + excluded.seconds,
+        riders = s.riders + excluded.riders,
+        last_played = now();
+end $$;
+
+alter table public.player_stats enable row level security;
+alter table public.admins enable row level security;
+
+drop policy if exists "Own stats, or all for admins" on public.player_stats;
+create policy "Own stats, or all for admins" on public.player_stats
+  for select to authenticated using (player_id = (select auth.uid()) or (select public.is_admin()));
+drop policy if exists "See whether you are an admin" on public.admins;
+create policy "See whether you are an admin" on public.admins
+  for select to authenticated using (player_id = (select auth.uid()));
+
+revoke all on public.player_stats, public.admins from anon, authenticated;
+grant select on public.player_stats, public.admins to authenticated;
+revoke all on function public.add_play(text, integer, integer) from public, anon;
+grant execute on function public.add_play(text, integer, integer) to authenticated;
+revoke all on function public.is_admin() from public, anon;
+grant execute on function public.is_admin() to authenticated;
+
+-- Admins. Add an account by its username (it must have picked one first), then run this file again.
+insert into public.admins (player_id)
+select id from public.players where lower(username) in ('fireturtle84')
+on conflict do nothing;
+
+-- Shows who is an admin now; an empty result means the username above hasn't been picked yet.
+select p.username as admin from public.admins a join public.players p on p.id = a.player_id;

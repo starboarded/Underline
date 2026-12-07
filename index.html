@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Underline</title>
+<!--online--><link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png"><link rel="apple-touch-icon" href="apple-touch-icon.png"><!--/online-->
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
@@ -103,11 +105,20 @@ button{font:inherit;color:inherit}
 .cityc .ct{font-size:14px;color:var(--mute)}
 .cityc .blurb{font-size:15px;line-height:1.35;margin-top:6px}
 .cityc .best{font-size:14px;color:var(--mute);margin-top:6px}
-.how{max-width:1240px;margin:0 auto}
-.how h2{font-size:24px;margin:0 0 10px}
-.how ul{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:8px 28px}
-.how li{padding:8px 0;border-top:1px solid var(--edge);font-size:15px;line-height:1.4}
-.how li b{display:block;font-size:16px}
+.acct{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;min-height:44px}
+#acctOnline{display:contents}
+.acct .who{font-size:15px;color:var(--mute);margin-right:4px}
+.acct .who b{color:var(--ink)}
+.setbtn{display:inline-flex;align-items:center;gap:8px}
+.card{max-height:calc(100vh - 32px);overflow-y:auto}
+.card h3{margin:18px 0 8px;font-size:15px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.stats div{border:1px solid var(--edge);border-radius:12px;padding:10px 14px;display:grid}
+.stats b{font-family:"Barlow Condensed",Barlow,sans-serif;font-size:34px;line-height:1.05;font-variant-numeric:tabular-nums}
+.stats span{font-size:14px;color:var(--mute)}
+.card p.small{font-size:14px;margin:8px 0 0}
+.setctl{margin-top:0;border-top:0;padding-top:0}
+@media(max-width:480px){.acct .btn{padding:0 12px}.acct{gap:6px}}
 footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:13px;color:var(--mute)}
 @media(max-width:640px){
  .tl{min-width:0;padding:6px 10px 8px}.city{font-size:16px}
@@ -129,6 +140,7 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
 
 <main id="menu">
   <header class="band"><div class="mhead">
+    <div class="acct" id="acct"><span id="acctOnline"></span><button class="btn setbtn" id="settingsBtn"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.5 7.5 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4 1 2-3.4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>Settings</button></div>
     <div class="brand">
       <svg width="46" height="46" viewBox="0 0 46 46" aria-hidden="true"><path d="M8 6v18a15 15 0 0 0 30 0V6" fill="none" stroke="#E5412D" stroke-width="7" stroke-linecap="round"/><circle cx="8" cy="9" r="6" fill="#1A1F29" stroke="#fff" stroke-width="2.5"/><rect x="32" y="3" width="12" height="12" fill="#1A1F29" stroke="#fff" stroke-width="2.5"/></svg>
       <h1>Underline</h1>
@@ -137,8 +149,7 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
     <div class="mode" id="mode" role="group" aria-label="Mode"><button data-mode="standard" aria-pressed="true">Standard</button><button data-mode="relaxed" aria-pressed="false">Relaxed</button><span>Relaxed: overcrowding never ends the game.</span></div></div>
   </div></header>
   <section class="band" style="padding-top:20px"><div class="grid" id="cities"></div></section>
-  <section class="band how" aria-labelledby="howh">
-    <h2 id="howh">Controls</h2>
+  <template id="controls">
     <ul>
       <li><b>Draw a line</b>Drag from one station to another, and keep dragging to add more stops. Pass back over the last stop to drop it.</li>
       <li><b>Extend or shorten</b>Drag the T at a line's end. Drag it back over the last stop to drop that stop, and over the next one to drop that too.</li>
@@ -151,8 +162,8 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
       <li><b>Trains and upgrades</b>Trains stop only where riders get on or off, and at the ends of a line; elsewhere they run straight through. Drag trains between lines, or off the network to put them away. Drag carriages onto trains and interchanges onto stations. Grab a carriage behind a train to move it to another train, or drop it off the network to put it away; it uncouples at the next stop.</li>
       <li><b>Weeks</b>Every Monday brings a new train and one upgrade of your choice. A station left overcrowded too long ends the game. Space pauses.</li>
     </ul>
-  </section>
-  <footer>Coastlines from GSHHG (Wessel &amp; Smith, LGPL) and river centrelines from WDBII, both via basemap-data-hires; rivers are widened and outlines smoothed for play. Underline is an original game.<!--online--> <a href="dist/underline.html" download="underline.html">Download for offline play</a> (one file, no sign-in).<!--/online--></footer>
+  </template>
+  <footer>Coastlines from GSHHG (Wessel &amp; Smith, LGPL) and river centrelines from WDBII, both via basemap-data-hires; rivers are widened and outlines smoothed for play. Underline is an original game.</footer>
 </main>
 
 <div id="hud" hidden>

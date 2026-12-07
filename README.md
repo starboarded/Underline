@@ -8,6 +8,7 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 - Standard mode ends when a station stays overcrowded too long; relaxed mode never ends.
 - Progress saves in the browser as you play.
 - Sign in with Google to keep your best standard-mode score for each city and appear on its leaderboard.
+- Settings (top right of the main menu) holds your username, lifetime minutes played and riders delivered, and the controls.
 
 ## Files
 
@@ -16,10 +17,11 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 | `index.html` | The page: styles, menu and HUD markup. |
 | `game.js` | The game. |
 | `maps.js` | City water maps. |
-| `online.js` | Google sign-in, usernames and leaderboards (hosted site only). |
+| `online.js` | Google sign-in, usernames, leaderboards, synced stats and the admin screen (hosted site only). |
 | `vendor/supabase.js` | supabase-js 2.120.0 browser build (MIT, see `vendor/supabase-js.LICENSE`). |
-| `supabase/schema.sql` | The games database: players, scores, leaderboard view and access rules. |
-| `dist/underline.html` | Single-file build for offline play, without sign-in. |
+| `supabase/schema.sql` | The games database: players, scores, leaderboard view, stats, admins and access rules. |
+| `favicon.svg`, `favicon-32.png`, `apple-touch-icon.png` | Tab and home-screen icons. |
+| `dist/underline.html` | Single-file build for offline play, without sign-in (not linked from the site). |
 | `tools/build_single.py` | Rebuilds `dist/underline.html` from the files above. |
 
 After changing `index.html`, `game.js` or `maps.js`, run:
@@ -44,6 +46,15 @@ Scores are reported by the player's browser, so a determined player could send a
 
 Only standard-mode games are ranked. A best set while signed out is uploaded the next time you sign in on that browser.
 
+## Lifetime stats and admins
+
+The game counts minutes played (while a game is open and someone has touched the mouse or keyboard recently) and riders delivered, and keeps the totals in the browser. Signed in, it also sends them to the account about once a minute through `add_play()`, so Settings shows the account's totals across browsers. Play on a browser before signing in counts toward the next account that signs in there.
+
+- `player_stats`: seconds, riders and last played per player and game. Only `add_play()` can change it, a day of play and a believable number of riders at a time. Players can read their own row.
+- `admins`: accounts that may read everyone's stats. An admin sees "Players and game totals" in Settings: total minutes, riders and players, and every player's last game.
+
+To add an admin, put their username in the `insert into public.admins` line at the end of `schema.sql` and run the whole file again; they must have picked that username first.
+
 ### Setting it up
 
 1. **Supabase project.** At supabase.com, create a new project (for example "games"). From Project Settings, copy the project URL (`https://<ref>.supabase.co`) and the publishable key (`sb_publishable_...`; on older projects, the `anon` public key).
@@ -57,3 +68,5 @@ Only standard-mode games are ranked. A best set while signed out is uploaded the
 6. **Point the game at it.** Put the project URL and publishable key in `SUPABASE_URL` and `SUPABASE_KEY` at the top of `online.js`, then push.
 
 Until step 6, the hosted game runs without the sign-in button.
+
+After pulling a change to `schema.sql`, run the whole file again in the SQL Editor; it keeps existing data.

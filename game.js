@@ -253,15 +253,54 @@ function shapesOf(a, b) {                              // cached, always from th
 // where a line must double back, it turns 90° at the stop and its links bend in 45° steps the rest.
 const K_WET = 10000, K_SHARP = 1000, K_PREF = 12, K_HOOK = 9, K_TWO = 3, K_SHARE = 2, K_RIGHT = 2, K_KEEP = 1.5, K_TURN = .5;
 const bendCost = s => s.bends > 2 ? K_TWO + K_HOOK : s.bends > 1 ? K_TWO : 0;
+// Running on top of another line's link (one between a different pair of stops, so it can't be drawn
+// as a side-by-side bundle) costs by the length shared: a long shared stretch outweighs an extra bend
+// or a sharper turn at a stop, but never a bend the player flipped by hand (K_PREF).
+const K_OVER = .1, K_OVER_MAX = 8, OVER_D = GAP * .9, CELL = 80;
+function corridors() { return { cells: new Map(), stamp: 0 }; }
+function legsOf(s) {
+  const out = [];
+  for (let i = 0; i < s.seq.length; i++) {
+    const [x0, y0] = s.raw[i], [x1, y1] = s.raw[i + 1];
+    if (Math.hypot(x1 - x0, y1 - y0) > .5) out.push({ ax: s.seq[i] & 3, x0, y0, x1, y1 });
+  }
+  return out;
+}
+function cellsOf(g, f) {
+  const pad = OVER_D + 1;
+  for (let cx = Math.floor((Math.min(g.x0, g.x1) - pad) / CELL); cx <= Math.floor((Math.max(g.x0, g.x1) + pad) / CELL); cx++)
+    for (let cy = Math.floor((Math.min(g.y0, g.y1) - pad) / CELL); cy <= Math.floor((Math.max(g.y0, g.y1) + pad) / CELL); cy++) f(cx + ',' + cy);
+}
+function addCorridor(O, s, k) {
+  for (const g of legsOf(s)) { g.k = k; g.seen = 0; cellsOf(g, c => { let a = O.cells.get(c); if (!a) O.cells.set(c, a = []); a.push(g); }); }
+}
+function overlap(O, s, k) {
+  let tot = 0;
+  for (const g of legsOf(s)) {
+    const [ux, uy] = DIR[g.ax], nx = -uy, ny = ux, st = ++O.stamp;
+    const a0 = ux * g.x0 + uy * g.y0, a1 = ux * g.x1 + uy * g.y1, lo = Math.min(a0, a1), hi = Math.max(a0, a1);
+    cellsOf(g, c => {
+      for (const h of O.cells.get(c) || []) {
+        if (h.seen === st || h.ax !== g.ax || h.k === k) continue;
+        h.seen = st;
+        if (Math.abs(nx * (h.x0 - g.x0) + ny * (h.y0 - g.y0)) > OVER_D) continue;
+        const b0 = ux * h.x0 + uy * h.y0, b1 = ux * h.x1 + uy * h.y1;
+        tot += Math.max(0, Math.min(hi, Math.max(b0, b1)) - Math.max(lo, Math.min(b0, b1)));
+      }
+    });
+  }
+  return tot;
+}
 const turnCost = (e, s) => { const t = m8(s - e), n = Math.min(t, 8 - t); return n === 0 ? 0 : n === 1 ? K_TURN : n === 2 ? K_RIGHT : K_SHARP * (n - 2); };
-function solveLine(L, st, loop, share) {
+function solveLine(L, st, loop, share, occ) {
   const n = st.length, m = loop ? n : n - 1, C = [];
   for (let i = 0; i < m; i++) {
     const a = st[i], b = st[(i + 1) % n], k = pairKey(a, b), rev = a.id > b.id, list = shapesOf(a, b);
     const pref = list.oneBend && L.flips && L.flips.has(k) ? +L.flips.get(k) : -1, keep = L.keep && L.keep.get(k), sh = share && share.get(k);
     C.push(list.map(s => ({ s, k, a, b,
       st: rev ? m8(s.seq.at(-1) + 4) : s.seq[0], en: rev ? m8(s.seq[0] + 4) : s.seq.at(-1),
-      c: K_WET * s.wet + bendCost(s) + s.cls * .01 + (pref >= 0 && s.cls !== pref ? K_PREF : 0) + (keep && keep !== s.id ? K_KEEP : 0) + (sh && sh !== s.id ? K_SHARE : 0) })));
+      c: K_WET * s.wet + bendCost(s) + s.cls * .01 + (pref >= 0 && s.cls !== pref ? K_PREF : 0) + (keep && keep !== s.id ? K_KEEP : 0) + (sh && sh !== s.id ? K_SHARE : 0)
+        + (occ ? Math.min(K_OVER_MAX, K_OVER * overlap(occ, s, k)) : 0) })));
   }
   const run = first => {                               // dynamic programming along the chain
     let cost = C[0].map((x, j) => first === undefined || first === j ? x.c : Infinity);
@@ -283,17 +322,18 @@ function solveLine(L, st, loop, share) {
   return { links, cross: links.reduce((t, x) => t + x.s.wet, 0) };
 }
 // Shapes for every live line, in line order; a line leans toward the shapes earlier lines already
-// use on a shared link, so bundles stay parallel. `ov` swaps in a proposed stop list for one line.
+// use on a shared link, so bundles stay parallel, and away from running on top of their other links.
+// `ov` swaps in a proposed stop list for one line.
 function solveAll(ov) {
-  const share = new Map(), res = new Map(), list = G.lines.filter(l => !l.closing);
+  const share = new Map(), res = new Map(), list = G.lines.filter(l => !l.closing), occ = corridors();
   let cross = 0;
   if (ov && !list.includes(ov.L)) list.push(ov.L);
   for (const L of list) {
     const mine = ov && ov.L === L, st = mine ? ov.st : L.st, loop = mine ? ov.loop : L.loop;
     if (st.length < (loop ? 3 : 2)) continue;
-    const r = solveLine(L, st, loop, share);
+    const r = solveLine(L, st, loop, share, occ);
     res.set(L, r); cross += r.cross;
-    for (const x of r.links) if (!share.has(x.k)) share.set(x.k, x.s.id);
+    for (const x of r.links) { if (!share.has(x.k)) { share.set(x.k, x.s.id); addCorridor(occ, x.s, x.k); } }
   }
   return { res, cross };
 }
@@ -358,6 +398,16 @@ function project(P, q) {
   return { d: bd, tx: btx, ty: bty, dist: Math.sqrt(best) };
 }
 function trainPos(T) { const q = pointAt(T.line.path, T.d); return { x: q.x + T.vis.x, y: q.y + T.vis.y, tx: q.tx, ty: q.ty }; }
+// A car's heading: the chord between points half a car either side of it, as if it rode on two bogies.
+// It swings round bends, turns at stops and lane changes in bundles smoothly instead of snapping
+// to each short piece of the path.
+function headingAt(P, d) {
+  const h = TLEN * .6, wrap = x => P.loop ? ((x % P.total) + P.total) % P.total : x;
+  const a = pointAt(P, wrap(d - h)), b = pointAt(P, wrap(d + h));
+  const dx = b.x - a.x, dy = b.y - a.y;
+  if (dx * dx + dy * dy > 1e-4) return Math.atan2(dy, dx);
+  const q = pointAt(P, d); return Math.atan2(q.ty, q.tx);
+}
 
 // For a link A->B (A has the lower id) shared by several lines: how far line L belongs on the
 // right-hand side of A->B. Positive = right. It looks at where L heads after B and where it comes
@@ -402,6 +452,67 @@ function loopTee(L, segs) {
   if (out < 0) { nx = -nx; ny = -ny; }
   return { end: 'loop', x: bx, y: by, ux: nx, uy: ny, tx: bx + nx * HANDLE, ty: by + ny * HANDLE, u1, u2 };
 }
+// Line ends. A T carries straight on from its line where that way is free. Otherwise it turns 45° at
+// a time to a direction no link, loop or other T at that stop uses, leaning toward the side of the
+// bundle its line sits on, so ends that share a stop fan out instead of lying on top of each other.
+const STUB_COST = [0, 1, 3, 8];
+const dirOf = (x, y) => m8(Math.round(Math.atan2(y, x) / (Math.PI / 4)));
+function segsCross(a, b, c, d) {
+  const o = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+  return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
+}
+function placeStubs(reqs) {
+  const byS = new Map();
+  for (const r of reqs) { if (!byS.has(r.S)) byS.set(r.S, []); byS.get(r.S).push(r); }
+  for (const [S, rs] of byS) {
+    const used = new Set();
+    for (const L of G.lines) {
+      if (!valid(L)) continue;
+      const st = L.st, n = st.length;
+      for (let i = 0; i < n; i++) {
+        if (st[i] !== S) continue;
+        const prev = i > 0 ? st[i - 1] : L.loop ? st[n - 1] : null, next = i < n - 1 ? st[i + 1] : L.loop ? st[0] : null;
+        if (prev) used.add(leaveIdx(L, S, prev));
+        if (next) used.add(leaveIdx(L, S, next));
+      }
+      if (L.loop && st[0] === S) for (const h of L.hd) if (h.end === 'loop') used.add(dirOf(h.ux, h.uy));
+    }
+    for (const r of rs) {
+      const [ux, uy] = DIR[r.a], side = Math.sign(ux * (r.p0[1] - S.y) - uy * (r.p0[0] - S.x));
+      r.opts = [];
+      for (let k = 0; k < 8; k++) {
+        const t = m8(k - r.a), dev = Math.min(t, 8 - t);
+        if (dev === 4 || used.has(k)) continue;
+        const tip = [r.p0[0] + DIR[k][0] * HANDLE, r.p0[1] + DIR[k][1] * HANDLE];
+        let c = STUB_COST[dev] + (dev && side && (t < 4 ? 1 : -1) !== side ? .4 : 0);
+        for (const Q of G.stations) if (Q !== S && Math.hypot(Q.x - tip[0], Q.y - tip[1]) < ST_R + 10) c += 2;
+        r.opts.push({ k, c, tip });
+      }
+      if (!r.opts.length) r.opts.push({ k: r.a, c: 0, tip: [r.p0[0] + ux * HANDLE, r.p0[1] + uy * HANDLE] });
+      r.opts.sort((x, y) => x.c - y.c);
+    }
+    // Cheapest set of distinct, non-crossing directions; a stop rarely has more than three ends.
+    const order = rs.slice().sort((x, y) => x.opts.length - y.opts.length), pick = [];
+    let best = null, bc = Infinity;
+    const fits = (r, o) => pick.every((q, j) => {
+      const t = m8(q.k - o.k);
+      return t !== 0 && !segsCross(order[j].p0, q.tip, r.p0, o.tip);
+    });
+    const near = o => pick.reduce((s, q) => { const t = m8(q.k - o.k); return s + (t === 1 || t === 7 ? .6 : 0); }, 0);
+    const dfs = (i, c) => {
+      if (c >= bc) return;
+      if (i === order.length) { bc = c; best = pick.slice(); return; }
+      const r = order[i]; let any = false;
+      for (const o of r.opts) if (fits(r, o)) { any = true; pick.push(o); dfs(i + 1, c + o.c + near(o)); pick.pop(); if (order.length > 5) break; }
+      if (!any) { pick.push(r.opts[0]); dfs(i + 1, c + r.opts[0].c + 20); pick.pop(); }   // nowhere clear: overlap rather than vanish
+    };
+    dfs(0, 0);
+    order.forEach((r, i) => {
+      const o = best ? best[i] : r.opts[0], [ux, uy] = DIR[o.k];
+      r.L.hd.push({ end: r.end, x: r.p0[0], y: r.p0[1], ux, uy, tx: o.tip[0], ty: o.tip[1] });
+    });
+  }
+}
 function rebuildAll() {
   const old = new Map();
   for (const T of G.trains) if (!T.line.closing && T.line.path) { const q = trainPos(T); old.set(T, { x: q.x, y: q.y, hx: q.tx * T.dir, hy: q.ty * T.dir, at: T.state === 'dwell' ? T.line.path.st[T.at] : null }); }
@@ -420,6 +531,7 @@ function rebuildAll() {
     const [A, B] = ends.get(k), sc = new Map(arr.map(L => [L, sideScore(L, A, B)]));
     arr.sort((x, y) => (sc.get(x) - sc.get(y)) || (G.lines.indexOf(x) - G.lines.indexOf(y)));
   }
+  const stubs = [];
   for (const L of G.lines) {
     if (L.closing) continue;
     if (!valid(L)) { L.segs = []; L.hd = []; continue; }
@@ -434,16 +546,12 @@ function rebuildAll() {
     if (sig !== L.sig) { L.sig = sig; L.path = buildPath(L, segs); L.changed = true; }
     L.hd = [];
     if (!L.loop) {
-      const ends = [['head', segs[0].pts, 0], ['tail', segs[segs.length - 1].pts, 1]];
-      for (const [end, pts, rev] of ends) {
-        const arr = rev ? pts.slice().reverse() : pts, p0 = arr[0];
-        let p1 = arr[1];
-        for (const p of arr) { if (Math.hypot(p[0] - p0[0], p[1] - p0[1]) > 6) { p1 = p; break; } }
-        const dx = p0[0] - p1[0], dy = p0[1] - p1[1], l = Math.hypot(dx, dy) || 1;
-        L.hd.push({ end, x: p0[0], y: p0[1], ux: dx / l, uy: dy / l, tx: p0[0] + dx / l * HANDLE, ty: p0[1] + dy / l * HANDLE });
-      }
+      const n = L.st.length;
+      stubs.push({ L, end: 'head', S: L.st[0], p0: segs[0].pts[0], a: m8(leaveIdx(L, L.st[0], L.st[1]) + 4) });
+      stubs.push({ L, end: 'tail', S: L.st[n - 1], p0: segs[segs.length - 1].pts.at(-1), a: m8(leaveIdx(L, L.st[n - 1], L.st[n - 2]) + 4) });
     } else L.hd.push(loopTee(L, segs));
   }
+  placeStubs(stubs);
   for (const T of G.trains) if (T.line.changed && old.has(T)) remap(T, old.get(T));
   for (const L of G.lines) L.changed = false;
   G.routesDirty = true; hudDirty = true;
@@ -615,7 +723,7 @@ function finishLeave(T) {
   hudDirty = true;
 }
 function deliver(S) {
-  G.score++; sfx('ride');
+  G.score++; stat.riders++; sfx('ride');
   const r = $('#riders'); r.classList.remove('pop'); void r.offsetWidth; r.classList.add('pop');
 }
 
@@ -864,7 +972,25 @@ function bestOf(id, relaxed) {
   const loc = store.get('best.' + id + (relaxed ? '.relaxed' : '')), on = relaxed ? null : ULX().best?.(id);
   return on && (!loc || on.score > loc.score) ? on : loc;
 }
-function autosave() { const s = snapshot(); if (s) store.set('save', s); }
+// ---------- lifetime stats ----------
+// Time spent in a game and riders delivered, kept on this browser. online.js sends what's new
+// (statsOut) to the player's account. A running game counts while the player has touched the game
+// in the last 10 minutes; a paused one, in the last 2.
+const stat = { sec: 0, riders: 0 };   // since the last save
+let lastInput = 0;
+['pointerdown', 'pointermove', 'keydown', 'wheel'].forEach(ev => window.addEventListener(ev, () => { lastInput = performance.now(); }, { passive: true, capture: true }));
+function saveStats() {
+  if (!stat.sec && !stat.riders) return;
+  for (const k of ['stats', 'statsOut']) { const t = store.get(k) || { sec: 0, riders: 0 }; t.sec += stat.sec; t.riders += stat.riders; store.set(k, t); }
+  stat.sec = 0; stat.riders = 0;
+}
+function lifetime() { const t = store.get('stats') || { sec: 0, riders: 0 }; return { sec: t.sec + stat.sec, riders: t.riders + stat.riders }; }
+function countTime(real) {
+  if (!G || G.over || document.hidden) return;
+  const running = G.speed > 0 && !G.paused && !G.modal;
+  if (performance.now() - lastInput < (running ? 600000 : 120000)) stat.sec += Math.min(real, 1);
+}
+function autosave() { saveStats(); const s = snapshot(); if (s) store.set('save', s); }
 function toMenu() { autosave(); G = null; drag = null; closeVeil(); $('#hud').hidden = true; $('#menu').hidden = false; buildMenu(); }
 function setSpeed(s) {
   if (!G) return;
@@ -915,6 +1041,7 @@ function gameOver(S) {
   const isBest = !prev || G.score > prev.score;
   if (isBest) store.set(bk, rec);
   const info = { city: G.m.id, name: G.m.name, score: G.score, days: rec.days, relaxed: G.relaxed, isBest };
+  saveStats();
   ULX().over?.(info);
   setTimeout(() => {
     if (!G || !G.over) return;
@@ -922,7 +1049,7 @@ function gameOver(S) {
     openVeil(`<h2>A station overflowed</h2><p>Riders waited too long and ${G.m.name}'s network shut down.</p>
       <div class="stat">${G.score}</div><p>riders carried in ${wk} week${wk === 1 ? '' : 's'} and ${dd} day${dd === 1 ? '' : 's'}${isBest ? ', a new best for ' + G.m.name : prev ? ' (best ' + prev.score + ')' : ''}.
       ${G.stations.length} stations, ${G.lines.filter(l => !l.closing).length} lines, ${G.trains.length + G.inv.trains} trains.</p>
-      <div class="row"><button class="btn pri" id="again">Play again</button><button class="btn" id="toCities">Choose city</button></div>`);
+      <div class="row"><button class="btn pri" id="again">Play again</button><button class="btn" id="toCities">Main menu</button></div>`);
     $('#again').onclick = () => startCity(G.m.id);
     $('#toCities').onclick = toMenu;
     $('#again').focus();
@@ -933,8 +1060,8 @@ function pauseMenu() {
   if (!G || G.over || G.modal) return;
   G.paused = true;
   openVeil(`<h2>Paused</h2><p>${G.m.name}${G.relaxed ? ' (relaxed)' : ''}, ${G.score} riders so far.</p>
-    <div class="row"><button class="btn pri" id="resume">Resume</button><button class="btn" id="restart">Restart</button><button class="btn" id="toCities">Choose city</button></div>
-    <details class="ctl"><summary>Controls</summary><ul>${document.querySelector('.how ul').innerHTML}</ul></details>`);
+    <div class="row"><button class="btn pri" id="resume">Resume</button><button class="btn" id="restart">Restart</button><button class="btn" id="toCities">Main menu</button></div>
+    <details class="ctl"><summary>Controls</summary><ul>${controlsHTML()}</ul></details>`);
   $('#resume').onclick = () => { G.paused = false; closeVeil(); };
   $('#restart').onclick = () => startCity(G.m.id);
   $('#toCities').onclick = toMenu;
@@ -942,6 +1069,28 @@ function pauseMenu() {
 }
 function openVeil(html) { $('#card').innerHTML = html; $('#veil').hidden = false; }
 function closeVeil() { $('#veil').hidden = true; $('#card').innerHTML = ''; }
+const controlsHTML = () => $('#controls').content.querySelector('ul').innerHTML;
+// Settings, from the main menu: account (online.js fills it in), lifetime stats and the controls.
+let settingsOpen = false;
+function openSettings() {
+  saveStats();
+  const t = lifetime(), n = v => Math.floor(v).toLocaleString();
+  openVeil(`<h2>Settings</h2>
+    <div id="setAcct"></div>
+    <h3>Lifetime</h3>
+    <div class="stats"><div><b id="stMin">${n(t.sec / 60)}</b><span>minutes played</span></div><div><b id="stRid">${n(t.riders)}</b><span>riders delivered</span></div></div>
+    <p class="small" id="stNote">Played on this browser.</p>
+    <div id="setAdmin"></div>
+    <h3>Controls</h3>
+    <div class="ctl setctl"><ul>${controlsHTML()}</ul></div>
+    <div class="row" style="margin-top:18px"><button class="btn pri" id="setDone">Done</button></div>`);
+  settingsOpen = true;
+  $('#setDone').onclick = closeSettings;
+  $('#setDone').focus();
+  ULX().settings?.($('#card'));
+}
+function closeSettings() { if (!settingsOpen) return; settingsOpen = false; closeVeil(); $('#settingsBtn').focus(); }
+$('#settingsBtn').onclick = openSettings;
 
 // ---------- simulation ----------
 function tick(dt) {
@@ -1254,7 +1403,7 @@ function soundUI() { const b = $('#sndBtn'); b.setAttribute('aria-pressed', Stri
 $('#sndBtn').onclick = () => { SND.on = !SND.on; store.set('sound', SND.on); soundUI(); sfx('line'); };
 soundUI();
 window.addEventListener('keydown', e => {
-  if (!G) return;
+  if (!G) { if (e.key === 'Escape') closeSettings(); return; }
   if (e.code === 'Space' && !G.modal && !G.over && !G.paused) { e.preventDefault(); setSpeed(G.speed ? 0 : G.lastSpeed || 1); }
   else if ((e.key === '1' || e.key === '2') && !G.modal && !G.over && !G.paused) setSpeed(+e.key);
   else if (e.key === 'Escape') { if (G.paused) { G.paused = false; closeVeil(); } else pauseMenu(); }
@@ -1442,7 +1591,7 @@ function drawTrain(T) {
     const q = pointAt(P, d), x = q.x + T.vis.x, y = q.y + T.vis.y;
     // carriages already pulled off ride along faded until the next stop; the one in hand is fainter still
     ctx.globalAlpha = c > keep ? base * .5 : (c === keep && c > 0 && drag && drag.kind === 'car' && drag.T === T) ? base * .35 : base;
-    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(q.ty, q.tx));
+    ctx.save(); ctx.translate(x, y); ctx.rotate(headingAt(P, d));
     ctx.beginPath(); ctx.roundRect(-TLEN / 2, -TWID / 2, TLEN, TWID, 3.2);
     ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
     const pax = T.pax.slice(c * CAR, c * CAR + CAR);
@@ -1523,7 +1672,8 @@ function buildMenu() {
 
 // ---------- loop ----------
 function frame(ts) {
-  const dt = Math.min(.05, (ts - (lastT || ts)) / 1000); lastT = ts;
+  const real = (ts - (lastT || ts)) / 1000, dt = Math.min(.05, real); lastT = ts;
+  countTime(real);
   if (G) {
     if (!G.over && !G.modal && !G.paused && G.speed > 0) {
       let rem = dt * G.speed;
@@ -1545,6 +1695,6 @@ setInterval(autosave, 10000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
 window.addEventListener('pagehide', autosave);
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
-window.UL = { menu() { if (!G) buildMenu(); }, get playing() { return !!G; } };
-window.__ul = { get G() { return G; }, start: startCity, snapshot, restore, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned++; else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
+window.UL = { menu() { if (!G) buildMenu(); }, get playing() { return !!G; }, saveStats, lifetime };
+window.__ul = { get G() { return G; }, start: startCity, snapshot, restore, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned++; else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
 })();

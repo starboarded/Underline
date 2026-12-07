@@ -1,4 +1,4 @@
-// Underline online: Google sign-in, usernames and per-city leaderboards, through Supabase.
+// Underline online: Google sign-in, usernames, per-city leaderboards and lifetime stats, through Supabase.
 // Only the hosted site loads this file; the offline single-file build leaves it out, and the
 // game plays the same without it. It plugs into the game through window.ULX (see game.js).
 (() => {
@@ -27,16 +27,11 @@ const ls = {
 };
 
 const G_LOGO = '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
-const PEN = '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M11 2.5l2.5 2.5L6 12.5 3 13l.5-3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>';
 const SIGN_IN = `<button class="btn gbtn" data-ol="signin">${G_LOGO}Sign in with Google</button>`;
 
 document.head.insertAdjacentHTML('beforeend', `<style>
-.acct{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;min-height:44px}
-.acct .who{font-size:15px;color:var(--mute);margin-right:4px}
-.namebtn{border:0;background:none;padding:2px 6px;margin-left:2px;font-weight:700;color:var(--ink);cursor:pointer;border-radius:6px;display:inline-flex;align-items:center;gap:5px}
-.namebtn:hover{background:rgba(26,31,41,.07)}
 .gbtn{display:inline-flex;align-items:center;gap:10px}
-.olnote{flex-basis:100%;text-align:right;font-size:14px;color:var(--mute)}
+.olnote{flex-basis:100%;order:1;text-align:right;font-size:14px;color:var(--mute)}
 .olx{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:-4px 0 18px;font-weight:600}
 .olcard{width:min(560px,100%)}
 .olsub{font-size:14px}
@@ -55,18 +50,26 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .lb tr.gap td{border-bottom:0;padding:2px 8px;color:var(--mute);text-align:center}
 .card .olmsg{margin:14px 0;color:var(--mute)}
 .olfield{display:grid;gap:6px;font-weight:600;font-size:14px}
-.olfield input{height:46px;padding:0 12px;border:1.5px solid rgba(26,31,41,.3);border-radius:10px;font:inherit;font-size:18px;font-weight:600;color:var(--ink)}
-.olfield input:focus{outline:3px solid var(--blue);outline-offset:1px;border-color:var(--ink)}
+.olfield input,.olrow input{height:46px;padding:0 12px;border:1.5px solid rgba(26,31,41,.3);border-radius:10px;font:inherit;font-size:18px;font-weight:600;color:var(--ink)}
+.olrow{display:flex;gap:8px;margin-top:6px}
+.olrow input{flex:1;min-width:0;width:100%}
+.olfield input:focus,.olrow input:focus{outline:3px solid var(--blue);outline-offset:1px;border-color:var(--ink)}
 .card .olerr{min-height:1.5em;color:#C2272D;margin:8px 0 12px;font-size:14px}
+.card .olerr.ok{color:var(--mute)}
+.olset label{font-weight:600;font-size:14px}
+.olset .olerr{margin:6px 0 0}
+.olset .olerr:empty{min-height:0;margin:0}
+.olset .small{margin-top:6px}
+.oladm .stats{margin-bottom:14px}
+.lb td.ago{white-space:nowrap}
 .linkbtn{border:0;background:none;padding:0;font:inherit;font-weight:600;color:var(--blue);text-decoration:underline;cursor:pointer}
-.namebtn:focus-visible,.olcities button:focus-visible,.linkbtn:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
-@media(max-width:480px){.acct .btn{padding:0 12px}.acct{gap:6px}}
+.olcities button:focus-visible,.linkbtn:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 </style>`);
 document.body.insertAdjacentHTML('beforeend', '<div class="veil" id="olveil" hidden><div class="card olcard" id="olcard" role="dialog" aria-modal="true" aria-labelledby="olTitle"></div></div>');
 const veil = document.getElementById('olveil'), card = document.getElementById('olcard');
-const acct = document.createElement('div');
-acct.className = 'acct'; acct.id = 'acct';
-document.querySelector('#menu .mhead')?.prepend(acct);
+// The account bar sits in the menu header, left of the game's Settings button.
+let acct = document.getElementById('acctOnline');
+if (!acct) { acct = document.createElement('div'); acct.className = 'acct'; document.querySelector('#menu .mhead')?.prepend(acct); }
 
 let sb = null;          // Supabase client
 let user = null;        // signed-in account: { id }
@@ -75,8 +78,9 @@ let mine = {};          // this player's leaderboard rows by city: { score, days
 let state = 'loading';  // loading | out | in | error
 let note = '';          // one line under the account bar
 let last = null;        // the game that just ended: { info, status, el }
-let dialog = null;      // 'board' | 'name' | null
-let lbCity = ls.get('lbcity') || 'london', boardSeq = 0, opener = null, sessionSeq = 0;
+let dialog = null;      // 'board' | 'name' | 'admin' | null
+let admin = false;      // whether this account may see everyone's stats
+let lbCity = ls.get('lbcity') || 'london', boardSeq = 0, opener = null, sessionSeq = 0, setKey = '', setSeq = 0;
 
 // ---------- hooks the game calls ----------
 window.ULX = {
@@ -90,6 +94,7 @@ window.ULX = {
     }
   },
   over(info) {
+    flushStats();
     last = { info, status: info.relaxed ? 'relaxed' : !sb ? 'down' : !user ? 'out' : me === null ? 'noname' : 'saving', el: null };
     if (last.status !== 'saving') return;
     if (info.isBest) claim(info.city);
@@ -102,18 +107,20 @@ window.ULX = {
     el.querySelector('.row')?.insertAdjacentHTML('beforebegin', '<div class="olx" aria-live="polite"></div>');
     if (sb) el.querySelector('.row')?.insertAdjacentHTML('beforeend', `<button class="btn" data-ol="board" data-city="${esc(info.city)}">Leaderboard</button>`);
     cardLine();
-  }
+  },
+  settings() { setKey = ''; renderSettings(); }
 };
 
 function refresh() {
   if (window.UL && !window.UL.playing) window.UL.menu(); else bar();
   cardLine();
+  renderSettings();
 }
 
 function bar() {
   let h = '';
   if (state === 'out') h = `<button class="btn" data-ol="board">Leaderboards</button>${SIGN_IN}`;
-  else if (state === 'in') h = (me ? `<span class="who">Signed in as <button class="namebtn" data-ol="rename" aria-label="Change username ${esc(me.username)}">${esc(me.username)}${PEN}</button></span>`
+  else if (state === 'in') h = (me ? `<span class="who">Signed in as <b>${esc(me.username)}</b></span>`
     : me === null ? '<button class="btn pri" data-ol="rename">Choose a username</button>' : '<span class="who">Signed in</span>') + '<button class="btn" data-ol="board">Leaderboards</button><button class="btn" data-ol="signout">Sign out</button>';
   else if (state === 'error') h = '<span class="who">Leaderboards are unavailable right now.</span>';
   acct.innerHTML = h + (note ? `<span class="olnote" role="status">${esc(note)}</span>` : '');
@@ -169,6 +176,7 @@ async function submit(info) {
 // Uploads local standard-mode bests (games played signed out, or that failed to upload) that beat the online ones.
 async function sync() {
   if (!user || !me) return false;
+  flushStats();
   if (!await loadMine()) { note = OFFLINE; refresh(); return false; }
   const rows = [];
   for (const m of MAPS) {
@@ -188,7 +196,7 @@ async function onSession(session) {
   const uid = session && session.user ? session.user.id : null;
   if (uid && user && user.id === uid) return;      // token refresh or a repeat event
   const seq = ++sessionSeq;
-  user = uid ? { id: uid } : null; me = undefined; mine = {};
+  user = uid ? { id: uid } : null; me = undefined; mine = {}; admin = false;
   state = uid ? 'in' : 'out';
   if (last && last.status !== 'relaxed' && !uid) last.status = 'out';
   refresh();
@@ -204,7 +212,41 @@ async function onSession(session) {
     return;
   }
   await sync();
+  checkAdmin(seq);
 }
+
+async function checkAdmin(seq) {
+  const { data, error } = await sb.rpc('is_admin');
+  if (seq !== sessionSeq) return;
+  admin = !error && data === true;
+  if (admin) renderSettings(true);
+}
+
+// Lifetime stats. The game adds time played and riders delivered to underline.statsOut; this sends
+// them to the signed-in account (in pieces add_play accepts) and takes off only what was recorded.
+let flushing = null;
+function flushStats() {
+  if (!sb || !user || !me) return Promise.resolve();
+  if (!flushing) flushing = (async () => {
+    window.UL?.saveStats?.();
+    const uid = user.id;
+    for (let i = 0; i < 50; i++) {
+      const t = ls.get('statsOut') || {};
+      const sec = Math.max(0, Math.min(86400, Math.floor(t.sec || 0)));
+      const rid = Math.max(0, Math.min(30 * sec + 50, Math.floor(t.riders || 0)));
+      if (!sec && !rid) break;
+      const { error } = await sb.rpc('add_play', { p_game: GAME, p_seconds: sec, p_riders: rid });
+      if (error || !user || user.id !== uid) break;
+      const n = ls.get('statsOut') || { sec: 0, riders: 0 };
+      n.sec = (n.sec || 0) - sec; n.riders = (n.riders || 0) - rid;
+      ls.set('statsOut', n);
+    }
+  })().finally(() => { flushing = null; });
+  return flushing;
+}
+const pendingStats = () => { const t = ls.get('statsOut') || {}; return { sec: Math.max(0, t.sec || 0), riders: Math.max(0, t.riders || 0) }; };
+setInterval(flushStats, 60000);
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushStats(); });
 
 // ---------- dialogs ----------
 function show(kind, html) {
@@ -257,12 +299,80 @@ function openName() {
     <div class="row"><button class="btn pri" type="submit">Save</button><button class="btn" type="button" data-ol="close">${had ? 'Cancel' : 'Not now'}</button></div></form>`);
 }
 
+// ---------- settings (the game's dialog; game.js leaves #setAcct and #setAdmin for this) ----------
+function renderSettings(force) {
+  const box = document.getElementById('setAcct');
+  if (!box) return;
+  const key = [state, user && user.id, me === undefined ? '?' : me ? me.username : '-', admin].join('|');
+  if (key === setKey && !force) return;
+  setKey = key;
+  let h = '<h3>Account</h3>';
+  if (state === 'loading') h += '<p class="small">Checking sign-in…</p>';
+  else if (state === 'error') h += '<p class="small">Sign-in is unavailable right now.</p>';
+  else if (state === 'out') h += `<p class="small" style="margin-bottom:10px">Sign in to join the leaderboards and keep your stats across devices.</p>${SIGN_IN}`;
+  else if (me === undefined) h += '<p class="small">Signed in. Loading your account…</p>';
+  else h += `<form class="olset" id="olSetName" novalidate><label for="olSetInput">${me ? 'Username' : 'Pick a username'}</label>
+    <div class="olrow"><input id="olSetInput" name="username" maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="olSetErr olSetRule" value="${me ? esc(me.username) : ''}"><button class="btn" type="submit">Save</button></div>
+    <p class="olerr" id="olSetErr" role="status"></p><p class="small" id="olSetRule">Shown on the leaderboards. ${NAME_RULE}</p></form>`;
+  box.innerHTML = h;
+  const adm = document.getElementById('setAdmin');
+  if (adm) adm.innerHTML = admin ? '<h3>Admin</h3><button class="btn" data-ol="admin">Players and game totals</button>' : '';
+  settingsStats();
+}
+
+// Signed in, the lifetime numbers come from the account: every browser where it has signed in.
+async function settingsStats() {
+  const seq = ++setSeq;
+  if (!user || !me) return;
+  const uid = user.id;
+  await flushStats();
+  const { data, error } = await sb.from('player_stats').select('seconds,riders').eq('player_id', uid).eq('game', GAME).maybeSingle();
+  if (seq !== setSeq || !user || user.id !== uid || error) return;
+  const p = pendingStats(), m = document.getElementById('stMin'), r = document.getElementById('stRid'), n = document.getElementById('stNote');
+  if (!m || !r || !n) return;
+  m.textContent = Math.floor(((data ? data.seconds : 0) + p.sec) / 60).toLocaleString();
+  r.textContent = Math.floor((data ? data.riders : 0) + p.riders).toLocaleString();
+  n.textContent = `${me.username}'s play on every browser where you've signed in.`;
+}
+
+const ago = iso => {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 90) return 'just now';
+  if (s < 3600) return Math.round(s / 60) + ' min ago';
+  if (s < 86400) { const h = Math.round(s / 3600); return h + (h === 1 ? ' hour ago' : ' hours ago'); }
+  const d = Math.round(s / 86400);
+  if (d < 2) return 'yesterday';
+  if (d < 30) return d + ' days ago';
+  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+};
+const fullDate = iso => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+// Admins only: the database returns other players' stats only to accounts in the admins table.
+async function openAdmin() {
+  show('admin', `<h2 id="olTitle">Underline players</h2><div class="oladm" id="olAdm" aria-live="polite"><p class="olmsg">Loading…</p></div>
+    <div class="row"><button class="btn pri" data-ol="close">Close</button></div>`);
+  const seq = ++boardSeq;
+  await flushStats();
+  const { data, error } = await sb.from('players').select('id,username,created_at,player_stats(game,seconds,riders,last_played)').eq('player_stats.game', GAME);
+  const box = document.getElementById('olAdm');
+  if (seq !== boardSeq || dialog !== 'admin' || !box) return;
+  if (error) { box.innerHTML = `<p class="olmsg">Couldn't load the players. <button class="linkbtn" data-ol="admin">Try again</button></p>`; return; }
+  const rows = data.map(p => { const st = (p.player_stats || [])[0] || {}; return { id: p.id, name: p.username, joined: p.created_at, sec: +st.seconds || 0, riders: +st.riders || 0, last: st.last_played || null }; });
+  rows.sort((a, b) => (b.last ? Date.parse(b.last) : 0) - (a.last ? Date.parse(a.last) : 0) || Date.parse(b.joined) - Date.parse(a.joined));
+  const sum = k => rows.reduce((t, r) => t + r[k], 0), n = v => Math.floor(v).toLocaleString(), uid = user && user.id;
+  box.innerHTML = `<div class="stats"><div><b>${n(sum('sec') / 60)}</b><span>minutes played</span></div><div><b>${n(sum('riders'))}</b><span>riders delivered</span></div><div><b>${n(rows.length)}</b><span>player${rows.length === 1 ? '' : 's'}</span></div></div>
+    <div class="oltable"><table class="lb"><thead><tr><th scope="col">Player</th><th scope="col">Last played</th><th scope="col" class="r">Minutes</th><th scope="col" class="r">Riders</th><th scope="col">Joined</th></tr></thead><tbody>
+    ${rows.map(r => `<tr${r.id === uid ? ' class="me"' : ''}><td>${esc(r.name)}</td><td class="ago"${r.last ? ` title="${esc(fullDate(r.last))}"` : ''}>${r.last ? esc(ago(r.last)) : 'Not yet'}</td><td class="r n">${n(r.sec / 60)}</td><td class="r n">${n(r.riders)}</td><td class="ago" title="${esc(fullDate(r.joined))}">${esc(ago(r.joined))}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="olmsg">Players are everyone who has picked a username. Time and riders count signed-in play, plus play on that browser before signing in, from December 2026 on.</p>`;
+}
+
 let saving = false;
-async function saveName(name) {
-  const err = document.getElementById('olErr'), say = t => { if (err) err.textContent = t; };
+async function saveName(name, errId) {
+  const err = document.getElementById(errId), say = t => { if (err) { err.classList.remove('ok'); err.textContent = t; } };
   if (!NAME_RE.test(name)) return say(NAME_RULE);
   if (saving || !user) return;
-  if (me && me.username === name) return hide();
+  if (me && me.username === name) return dialog === 'name' ? hide() : say('');
   saving = true; say('');
   const uid = user.id;
   const q = me ? sb.from('players').update({ username: name }).eq('id', uid).select('id,username').single()
@@ -271,8 +381,16 @@ async function saveName(name) {
   saving = false;
   if (!user || user.id !== uid) return;
   if (error) return say(error.code === '23505' ? 'That username is taken. Try another.' : error.code === '23514' ? NAME_RULE : "Couldn't save it. Check your connection and try again.");
-  me = data; hide();
+  me = data;
+  if (dialog === 'name') hide();
+  else {      // the settings form is drawn again with the new name
+    refresh();
+    const e2 = document.getElementById(errId), inp = document.getElementById('olSetInput');
+    if (e2) { e2.classList.add('ok'); e2.textContent = 'Saved.'; }
+    inp?.focus();
+  }
   await sync();
+  checkAdmin(sessionSeq);
 }
 
 async function signIn() {
@@ -297,12 +415,12 @@ document.addEventListener('click', e => {
   else if (a === 'rename') { if (user && me !== undefined) openName(); }
   else if (a === 'city') { lbCity = b.dataset.city; loadBoard(); }
   else if (a === 'retry') loadBoard();
+  else if (a === 'admin') { if (admin) openAdmin(); }
   else if (a === 'close') hide();
 });
 document.addEventListener('submit', e => {
-  if (e.target.id !== 'olName') return;
-  e.preventDefault();
-  saveName(document.getElementById('olInput').value.trim());
+  if (e.target.id === 'olName') { e.preventDefault(); saveName(document.getElementById('olInput').value.trim(), 'olErr'); }
+  else if (e.target.id === 'olSetName') { e.preventDefault(); saveName(document.getElementById('olSetInput').value.trim(), 'olSetErr'); }
 });
 document.addEventListener('keydown', e => {
   if (!dialog) return;
