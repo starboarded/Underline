@@ -590,7 +590,7 @@ function rebuildAll() {
       const pts = linkPts(L, a, b, (idx - (arr.length - 1) / 2) * GAP);
       segs.push({ a, b, pts, parts: wetParts(pts), hstamp: -1, holes: [] });
     }
-    L.segs = segs; L.lastSegs = segs;   // kept so a deleted line can still be shown while its trains finish
+    L.segs = segs;
     const sig = segs.map(g => g.pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')).join('|') + (L.loop ? 'L' : '');
     if (sig !== L.sig) { L.sig = sig; L.path = buildPath(L, segs); L.changed = true; }
     L.hd = [];
@@ -642,9 +642,9 @@ function closeLine(L) {
   const mine = G.trains.filter(t => t.line === L);
   if (!L.path || !mine.length) { removeLine(L); rebuildAll(); return; }
   L.closing = true;
-  // the route its trains are finishing stays on the map, faded, until the last of them has gone
-  L.segs = L.lastSegs || []; L.hd = [];
-  for (const T of mine) if (!T.leaving) T.leaving = 'stock';
+  // what its trains still have to drive stays on the map, faded (see ghostSegs), until they have gone
+  L.segs = []; L.hd = [];
+  for (const T of mine) { if (!T.leaving) T.leaving = 'stock'; T.plan = null; }   // each finishes at its next stop
   rebuildAll();
 }
 function removeLine(L) { const i = G.lines.indexOf(L); if (i >= 0) G.lines.splice(i, 1); hudDirty = true; G.routesDirty = true; }
@@ -678,8 +678,9 @@ function nextOf(P, i, dir) {
 }
 function updTrain(T, dt) {
   const L = T.line, P = L.path;
-  if (!P || (!L.closing && !valid(L))) return;
-  const k = Math.exp(-dt * 7); T.vis.x *= k; T.vis.y *= k;
+  if (!P) return;
+  const k = Math.exp(-dt * 7); T.vis.x *= k; T.vis.y *= k;   // settles onto its route, even while held below
+  if (!L.closing && !valid(L)) return;                         // line cut to one stop mid-drag: wait
   if (T.state === 'dwell') {
     T.dwT += dt; T.act -= dt;
     let guard = 0;
@@ -1591,6 +1592,31 @@ function holesFor(sg) {
   }
   return out.filter(h => h.length > 1);
 }
+// A deleted line (or one cut to a single stop mid-drag) shows only what its trains still drive: for each,
+// the stretch from its last carriage to the stop where it finishes, taken from the very path it runs on.
+function ghostSegs(L) {
+  const P = L.path; if (!P) return [];
+  const span = [];
+  for (const T of G.trains) {
+    if (T.line !== L) continue;
+    const rear = T.d - T.dir * (T.cars * (TLEN + 3) + TLEN / 2 + 1);
+    const end = T.state === 'dwell' ? T.d + T.dir * (TLEN / 2 + 1) : (P.loop && T.dir > 0 && T.tgt === 0) ? P.total : P.stopD[T.tgt];
+    let a = Math.min(rear, end), b = Math.max(rear, end);
+    if (!P.loop) { a = Math.max(0, a); b = Math.min(P.total, b); span.push([a, b]); continue; }
+    if (a < 0) { span.push([a + P.total, P.total]); a = 0; }
+    if (b > P.total) { span.push([0, b - P.total]); b = P.total; }
+    span.push([a, b]);
+  }
+  span.sort((x, y) => x[0] - y[0]);
+  const merged = [];
+  for (const [a, b] of span) { const m = merged.at(-1); if (m && a <= m[1] + .5) m[1] = Math.max(m[1], b); else if (b > a + .5) merged.push([a, b]); }
+  return merged.map(([a, b]) => {
+    const p = pointAt(P, a), q = pointAt(P, b), pts = [[p.x, p.y]];
+    for (let k = 0; k < P.C.length; k++) if (P.C[k] > a && P.C[k] < b) pts.push([P.X[k], P.Y[k]]);
+    pts.push([q.x, q.y]);
+    return { pts, parts: wetParts(pts), holes: [], hstamp: G.stations.length };
+  });
+}
 // Draw links: casings, then colour, then dotted water crossings, then hollows past stations.
 function drawSegs(segs, col) {
   ctx.strokeStyle = CASE; ctx.lineWidth = LW + 3.2;
@@ -1647,6 +1673,7 @@ function render(now) {
     const col = COLORS[L.ci];
     const act = drag && drag.kind === 'seg' && drag.L === L && drag.moved ? L.segs.find(sg => sg.a === drag.a && sg.b === drag.b) : null;
     ctx.globalAlpha = L.closing ? .5 : 1;
+    if (!valid(L)) { ctx.globalAlpha = L.closing ? .5 : .35; drawSegs(ghostSegs(L), col); ctx.globalAlpha = 1; continue; }
     drawSegs(act ? L.segs.filter(sg => sg !== act) : L.segs, col);
     if (act) { ctx.globalAlpha = .25; drawSegs([act], col); }
     ctx.globalAlpha = 1;
@@ -1799,6 +1826,9 @@ function frame(ts) {
     if (!G.over && !G.modal && !G.paused && G.speed > 0) {
       let rem = dt * G.speed;
       while (rem > 1e-6 && !G.over && !G.modal) { const h = Math.min(rem, 1 / 60); tick(h); rem -= h; }
+    } else {
+      // stopped: a train an edit moved still settles onto its route, so it sits on what is drawn for it
+      const k = Math.exp(-dt * 7); for (const T of G.trains) { T.vis.x *= k; T.vis.y *= k; }
     }
     updCam(dt);
     hud();
@@ -1817,5 +1847,5 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) autos
 window.addEventListener('pagehide', autosave);
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
 window.UL = { menu() { if (!G) buildMenu(); }, get playing() { return !!G; }, saveStats, lifetime };
-window.__ul = { RULES, PACE, get G() { return G; }, start: startCity, snapshot, restore, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned++; else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, updCam, viewF, teeParts, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
+window.__ul = { RULES, PACE, get G() { return G; }, start: startCity, snapshot, restore, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned++; else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, updCam, viewF, teeParts, ghostSegs, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
 })();
