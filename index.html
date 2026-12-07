@@ -105,6 +105,22 @@ button{font:inherit;color:inherit}
 .cityc .ct{font-size:14px;color:var(--mute)}
 .cityc .blurb{font-size:15px;line-height:1.35;margin-top:6px}
 .cityc .best{font-size:14px;color:var(--mute);margin-top:6px}
+.cityc.resume{border:2px solid var(--ink);cursor:default}
+.cityc.resume:hover,.cityc.locked:hover,.cityc.soon:hover{transform:none;box-shadow:none}
+.rbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.cityc.locked{cursor:default;background:#F6F7F3}
+.cityc.locked canvas{filter:grayscale(1);opacity:.4}
+.cityc.locked .nm{display:flex;align-items:center;gap:8px;color:#5B6270}
+.cityc.locked .blurb{color:var(--mute)}
+.cityc.locked .best{color:var(--ink);font-weight:600}
+.cityc .lock{flex:none}
+.cityc.soon{cursor:default;border:1.5px dashed rgba(26,31,41,.25);background:transparent}
+.soonart{aspect-ratio:16/10;display:grid;place-items:center;color:rgba(26,31,41,.22)}
+.soonart svg{width:46%;height:auto}
+.cityc.soon .nm{color:var(--mute)}
+.card .unl{display:flex;align-items:center;gap:8px;color:var(--ink)}
+.unl .lock{flex:none;color:#2E9D5B}
+@media(max-width:600px){.cityc.soon+.cityc.soon{display:none}}
 .acct{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;min-height:44px}
 #acctOnline{display:contents}
 .acct .who{font-size:15px;color:var(--mute);margin-right:4px}

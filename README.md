@@ -5,6 +5,17 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 **Play:** https://starboarded.github.io/Underline/
 
 - Eight cities with real coastlines and rivers (GSHHG coastlines, WDBII rivers, via basemap-data-hires).
+- London, Paris and Budapest are open from the start. A standard-mode score opens the next city:
+
+  | Score | On | Opens |
+  | --- | --- | --- |
+  | 300 | London | Seattle |
+  | 300 | Budapest | Istanbul |
+  | 600 | Seattle | Hong Kong |
+  | 600 | Istanbul | New York |
+  | 800 | Hong Kong | Sydney |
+
+  Each step is harder: stations and riders arrive faster, special stations appear sooner, and an overcrowded station has less time. Sydney is the hardest. Cities a player had already played before unlocks existed stay open. The table and the per-city rules are `UNLOCK` and `RULES` at the top of `game.js`; `COMING_SOON` sets how many "Coming soon" tiles the menu shows.
 - Standard mode ends when a station stays overcrowded too long; relaxed mode never ends.
 - Progress saves in the browser as you play.
 - Sign in with Google to keep your best standard-mode score for each city and appear on its leaderboard.

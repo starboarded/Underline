@@ -105,6 +105,22 @@ button{font:inherit;color:inherit}
 .cityc .ct{font-size:14px;color:var(--mute)}
 .cityc .blurb{font-size:15px;line-height:1.35;margin-top:6px}
 .cityc .best{font-size:14px;color:var(--mute);margin-top:6px}
+.cityc.resume{border:2px solid var(--ink);cursor:default}
+.cityc.resume:hover,.cityc.locked:hover,.cityc.soon:hover{transform:none;box-shadow:none}
+.rbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.cityc.locked{cursor:default;background:#F6F7F3}
+.cityc.locked canvas{filter:grayscale(1);opacity:.4}
+.cityc.locked .nm{display:flex;align-items:center;gap:8px;color:#5B6270}
+.cityc.locked .blurb{color:var(--mute)}
+.cityc.locked .best{color:var(--ink);font-weight:600}
+.cityc .lock{flex:none}
+.cityc.soon{cursor:default;border:1.5px dashed rgba(26,31,41,.25);background:transparent}
+.soonart{aspect-ratio:16/10;display:grid;place-items:center;color:rgba(26,31,41,.22)}
+.soonart svg{width:46%;height:auto}
+.cityc.soon .nm{color:var(--mute)}
+.card .unl{display:flex;align-items:center;gap:8px;color:var(--ink)}
+.unl .lock{flex:none;color:#2E9D5B}
+@media(max-width:600px){.cityc.soon+.cityc.soon{display:none}}
 .acct{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;min-height:44px}
 #acctOnline{display:contents}
 .acct .who{font-size:15px;color:var(--mute);margin-right:4px}
@@ -229,16 +245,30 @@ const VMAX = 74, ACC = 110, BOARD_T = 0.3, BOARD_X = 0.1, DWELL = 0.4;
 const TRANSFER = 1.6, REVERSE = 2.4;
 const PAPER = '#ECEEE7', WATER = '#A6CFE5', SHORE = '#7FB2D2', INK = '#1A1F29', ALERT = '#E5484D', CASE = '#FAFAF6';
 const COMMON = ['circle','triangle','square'];
+// Per city: starting lines, trains and crossings; train speed; spawn (how fast stations and riders
+// arrive); fail (how long a station may stay overcrowded, as a share of FAIL_T); spDay and spGap (the
+// day the first special station can appear, and the days between new special shapes).
+// Tier 1 is open from the start; each later tier is busier and less forgiving. Sydney is the hardest.
 const RULES = {
-  london:   {lines:3, trains:3, cross:3, speed:1,    spawn:1,    special:['pentagon','star','diamond','cross'], blurb:'The Thames loops through the middle. Three tunnels to start.'},
-  paris:    {lines:3, trains:3, cross:3, speed:1,    spawn:1.12, special:['diamond','star','drop','pentagon'], blurb:'Compact and quick: stations appear faster along the Seine.'},
-  newyork:  {lines:3, trains:3, cross:4, speed:1.1,  spawn:1,    special:['star','pentagon','cross','hexagon'], blurb:'Islands and rivers everywhere. Faster trains, four tunnels.'},
-  hongkong: {lines:3, trains:3, cross:4, speed:1,    spawn:1,    special:['hexagon','star','diamond','drop'], blurb:'Harbour, peaks and islands. Four tunnels to start.'},
-  istanbul: {lines:3, trains:3, cross:2, speed:1,    spawn:1,    special:['drop','star','pentagon','cross'], blurb:'Europe on one shore, Asia on the other. Only two tunnels.'},
-  sydney:   {lines:3, trains:3, cross:3, speed:1,    spawn:1,    special:['star','hexagon','cross','diamond'], blurb:'The harbour reaches far inland. Bridges, not tunnels.'},
-  seattle:  {lines:3, trains:3, cross:3, speed:1,    spawn:0.95, special:['pentagon','drop','star','hexagon'], blurb:'Squeezed between the Sound and the lakes.'},
-  budapest: {lines:4, trains:3, cross:2, speed:0.95, spawn:1,    special:['cross','diamond','star','pentagon'], blurb:'One river, two banks. Four lines, only two bridges.'},
+  london:   {lines:3, trains:3, cross:3, speed:1,    spawn:1,    fail:1,   spDay:8, spGap:12, special:['pentagon','star','diamond','cross'], blurb:'The Thames loops through the middle. Three tunnels to start.'},
+  paris:    {lines:3, trains:3, cross:3, speed:1,    spawn:1.12, fail:1,   spDay:8, spGap:12, special:['diamond','star','drop','pentagon'], blurb:'Compact and quick: stations appear faster along the Seine.'},
+  budapest: {lines:4, trains:3, cross:2, speed:0.95, spawn:1,    fail:1,   spDay:8, spGap:12, special:['cross','diamond','star','pentagon'], blurb:'One river, two banks. Four lines, only two bridges.'},
+  seattle:  {lines:3, trains:3, cross:3, speed:1,    spawn:1.1,  fail:.9,  spDay:7, spGap:10, special:['pentagon','drop','star','hexagon'], blurb:'Squeezed between the Sound and the lakes. Busier, and stations overflow sooner.'},
+  istanbul: {lines:3, trains:3, cross:2, speed:1,    spawn:1.1,  fail:.9,  spDay:7, spGap:10, special:['drop','star','pentagon','cross'], blurb:'Europe on one shore, Asia on the other. Only two tunnels, and busier streets.'},
+  hongkong: {lines:3, trains:3, cross:4, speed:1,    spawn:1.2,  fail:.85, spDay:6, spGap:9,  special:['hexagon','star','diamond','drop'], blurb:'Harbour, peaks and islands. Crowds build fast; four tunnels to start.'},
+  newyork:  {lines:3, trains:3, cross:4, speed:1.1,  spawn:1.2,  fail:.85, spDay:6, spGap:9,  special:['star','pentagon','cross','hexagon'], blurb:'Islands and rivers everywhere. Faster trains, four tunnels, a busy city.'},
+  sydney:   {lines:3, trains:3, cross:3, speed:1,    spawn:1.3,  fail:.8,  spDay:5, spGap:8,  special:['star','hexagon','cross','diamond'], blurb:'The harbour reaches far inland. The busiest city, and the least patient.'},
 };
+// Cities open in order: a standard-mode score on one city opens the next.
+const CITY_ORDER = ['london', 'paris', 'budapest', 'seattle', 'istanbul', 'hongkong', 'newyork', 'sydney'];
+const UNLOCK = {
+  seattle:  { from: 'london',   score: 300 },
+  istanbul: { from: 'budapest', score: 300 },
+  hongkong: { from: 'seattle',  score: 600 },
+  newyork:  { from: 'istanbul', score: 600 },
+  sydney:   { from: 'hongkong', score: 800 },
+};
+const COMING_SOON = 2;   // placeholder tiles for cities still to come
 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -923,6 +953,13 @@ function finishLeave(T) {
 }
 function deliver(S) {
   G.score++; stat.riders++; sfx('ride');
+  if (!G.relaxed) for (const [id, u] of Object.entries(UNLOCK)) {
+    if (u.from === G.m.id && G.score === u.score && !isUnlocked(id)) {
+      store.set('unlocked', [...(store.get('unlocked') || []), id]);
+      (G.newly = G.newly || []).push(id);
+      toast(cityName(id) + ' unlocked');
+    }
+  }
   const r = $('#riders'); r.classList.remove('pop'); void r.offsetWidth; r.classList.add('pop');
 }
 
@@ -1069,7 +1106,7 @@ function findSpot(f, bank = -1) {
 }
 function pickShape() {
   const days = G.t / DAY, sp = G.R.special;
-  const capN = days < 8 ? 0 : Math.min(sp.length, 1 + Math.floor((days - 8) / 12));
+  const capN = days < G.R.spDay ? 0 : Math.min(sp.length, 1 + Math.floor((days - G.R.spDay) / G.R.spGap));
   if (G.specialsPlaced < capN && Math.random() < .35) return sp[G.specialsPlaced++];
   if (days > 50 && G.specialsPlaced && Math.random() < .04) return sp[Math.floor(Math.random() * G.specialsPlaced)];
   const r = Math.random();
@@ -1102,16 +1139,16 @@ function spawnTick(dt) {
 function crowd(dt) {
   for (const S of G.stations) {
     const c = S.ix ? CAP_X : CAP;
-    if (S.wait.length > c) { if (S.oc === 0 || (S.oc < .5 && S.oc + dt / FAIL_T >= .5)) { sfx('warn'); G.fx.push({ x: S.x, y: S.y, t: G.t }); } S.oc += dt / FAIL_T; } else S.oc = Math.max(0, S.oc - dt / (FAIL_T * .75));
+    if (S.wait.length > c) { if (S.oc === 0 || (S.oc < .5 && S.oc + dt / (FAIL_T * G.R.fail) >= .5)) { sfx('warn'); G.fx.push({ x: S.x, y: S.y, t: G.t }); } S.oc += dt / (FAIL_T * G.R.fail); } else S.oc = Math.max(0, S.oc - dt / (FAIL_T * G.R.fail * .75));
     if (S.oc >= 1) { if (G.relaxed) S.oc = 1; else { gameOver(S); return; } }
   }
 }
 
 // ---------- game flow ----------
-function startCity(id) {
+function startCity(id, relaxed = store.get('mode') === 'relaxed') {
   const m = MAPS.find(x => x.id === id); if (!m) return;
   prepMap(m); COLORS = PALETTES[m.id] || PALETTES.london;
-  G = { m, R: RULES[m.id] || RULES.london, relaxed: store.get('mode') === 'relaxed', t: 0, day: 0, speed: 1, lastSpeed: 1, over: null, modal: null, paused: false,
+  G = { m, R: RULES[m.id] || RULES.london, relaxed, t: 0, day: 0, speed: 1, lastSpeed: 1, over: null, modal: null, paused: false,
     stations: [], lines: [], trains: [], score: 0, nid: 1, fx: [], linesOwned: 0, inv: {}, crossTotal: 0,
     nextStation: 22, routes: null, routesDirty: true, specialsPlaced: 0, segCache: new Map(), mask: null };
   G.linesOwned = G.R.lines; G.inv = { trains: G.R.trains, cars: 0, ix: 0 }; G.crossTotal = G.R.cross;
@@ -1170,6 +1207,15 @@ const ULX = () => window.ULX || {};
 function bestOf(id, relaxed) {
   const loc = store.get('best.' + id + (relaxed ? '.relaxed' : '')), on = relaxed ? null : ULX().best?.(id);
   return on && (!loc || on.score > loc.score) ? on : loc;
+}
+const cityName = id => (MAPS.find(m => m.id === id) || {}).name || id;
+// Open from the start, reached by score (in standard mode, on this browser or the signed-in account),
+// or already played before unlocks existed.
+function isUnlocked(id) {
+  const u = UNLOCK[id];
+  if (!u || (store.get('unlocked') || []).includes(id)) return true;
+  const b = bestOf(u.from, false);
+  return !!(b && b.score >= u.score) || !!bestOf(id, false) || !!bestOf(id, true);
 }
 // ---------- lifetime stats ----------
 // Time spent in a game and riders delivered, kept on this browser. online.js sends what's new
@@ -1248,8 +1294,9 @@ function gameOver(S) {
     openVeil(`<h2>A station overflowed</h2><p>Riders waited too long and ${G.m.name}'s network shut down.</p>
       <div class="stat">${G.score}</div><p>riders carried in ${wk} week${wk === 1 ? '' : 's'} and ${dd} day${dd === 1 ? '' : 's'}${isBest ? ', a new best for ' + G.m.name : prev ? ' (best ' + prev.score + ')' : ''}.
       ${G.stations.length} stations, ${G.lines.filter(l => !l.closing).length} lines, ${G.trains.length + G.inv.trains} trains.</p>
+      ${G.newly ? `<p class="unl"><svg class="lock" width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><rect x="1.5" y="7.5" width="13" height="9.5" rx="2" fill="currentColor"/><path d="M4.5 7.5V5a3.5 3.5 0 0 1 7 0" fill="none" stroke="currentColor" stroke-width="2"/></svg><span><b>${G.newly.map(cityName).join(' and ')} unlocked.</b> Find ${G.newly.length > 1 ? 'them' : 'it'} in the main menu.</span></p>` : ''}
       <div class="row"><button class="btn pri" id="again">Play again</button><button class="btn" id="toCities">Main menu</button></div>`);
-    $('#again').onclick = () => startCity(G.m.id);
+    $('#again').onclick = () => startCity(G.m.id, G.relaxed);
     $('#toCities').onclick = toMenu;
     $('#again').focus();
     ULX().card?.($('#card'), info);
@@ -1262,7 +1309,7 @@ function pauseMenu() {
     <div class="row"><button class="btn pri" id="resume">Resume</button><button class="btn" id="restart">Restart</button><button class="btn" id="toCities">Main menu</button></div>
     <details class="ctl"><summary>Controls</summary><ul>${controlsHTML()}</ul></details>`);
   $('#resume').onclick = () => { G.paused = false; closeVeil(); };
-  $('#restart').onclick = () => startCity(G.m.id);
+  $('#restart').onclick = () => startCity(G.m.id, G.relaxed);
   $('#toCities').onclick = toMenu;
   $('#resume').focus();
 }
@@ -1851,21 +1898,34 @@ function drawPreview(c, m) {
   x.fillStyle = WATER; x.fill(m.p2d, 'evenodd');
   x.strokeStyle = SHORE; x.lineWidth = 2.5; x.stroke(m.p2d);
 }
+const LOCK = '<svg class="lock" width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><rect x="1.5" y="7.5" width="13" height="9.5" rx="2" fill="currentColor"/><path d="M4.5 7.5V5a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
 function buildMenu() {
   const g = $('#cities'), sv = store.get('save'), sm = sv && MAPS.find(m => m.id === sv.map);
-  const resume = sm ? `<button class="cityc resume" data-resume="1"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">Resume ${sm.name}</span><span class="ct">Week ${Math.floor(sv.day / 7) + 1}, ${DAYN[sv.day % 7]}</span><span class="blurb">${sv.score} riders so far on ${sv.lines.length} line${sv.lines.length === 1 ? '' : 's'}.</span><span class="best">Saved game</span></span></button>` : '';
-  g.innerHTML = resume + MAPS.map(m => {
-    const R = RULES[m.id] || RULES.london, rx = store.get('mode') === 'relaxed', b = bestOf(m.id, rx);
+  const resume = sm ? `<div class="cityc resume" data-resume="1"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">Resume ${sm.name}</span><span class="ct">Saved game${sv.relaxed ? ', relaxed' : ''}: week ${Math.floor(sv.day / 7) + 1}, ${DAYN[sv.day % 7]}</span><span class="blurb">${sv.score} riders so far on ${sv.lines.length} line${sv.lines.length === 1 ? '' : 's'}.</span>
+    <span class="rbtns"><button class="btn pri" data-act="resume">Resume</button><button class="btn" data-act="restart">Restart</button></span></span></div>` : '';
+  const rx = store.get('mode') === 'relaxed';
+  const cities = CITY_ORDER.map(id => MAPS.find(m => m.id === id)).filter(Boolean).concat(MAPS.filter(m => !CITY_ORDER.includes(m.id)));
+  g.innerHTML = resume + cities.map(m => {
+    const R = RULES[m.id] || RULES.london, b = bestOf(m.id, rx);
+    if (!isUnlocked(m.id)) {
+      const u = UNLOCK[m.id], fb = bestOf(u.from, false);
+      return `<div class="cityc locked" data-locked="${m.id}"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">${LOCK}${m.name}</span><span class="ct">${m.country}</span><span class="blurb">${R.blurb}</span><span class="best">Score ${u.score} in ${cityName(u.from)} to unlock${fb ? ` (your best there: ${fb.score})` : ''}.</span></span></div>`;
+    }
     return `<button class="cityc" data-id="${m.id}"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">${m.name}</span><span class="ct">${m.country}</span><span class="blurb">${R.blurb}</span><span class="best">${b ? (rx ? 'Relaxed best: ' : 'Best: ') + b.score + ' riders' : rx ? 'Not played in relaxed mode' : 'Not played yet'}</span></span></button>`;
-  }).join('');
-  const mode = store.get('mode') === 'relaxed' ? 'relaxed' : 'standard';
+  }).join('') + '<div class="cityc soon"><div class="soonart" aria-hidden="true"><svg viewBox="0 0 160 90"><path d="M14 68h44l28-28h60" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-dasharray="2 12"/><circle cx="14" cy="68" r="8" fill="none" stroke="currentColor" stroke-width="4"/><rect x="78" y="32" width="16" height="16" fill="none" stroke="currentColor" stroke-width="4"/><path d="M146 30l9 16h-18z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/></svg></div><span class="tx"><span class="nm">Coming soon</span><span class="blurb">More cities are on the way.</span></span></div>'.repeat(COMING_SOON);
+  const mode = rx ? 'relaxed' : 'standard';
   document.querySelectorAll('#mode button').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); b.onclick = () => { store.set('mode', b.dataset.mode); buildMenu(); }; });
   const rb = g.querySelector('[data-resume]');
-  if (rb) { rb.addEventListener('click', () => { if (!restore(store.get('save'))) { store.set('save', null); buildMenu(); } }); drawPreview(rb.querySelector('canvas'), sm); }
+  if (rb) {
+    rb.querySelector('[data-act=resume]').onclick = () => { if (!restore(store.get('save'))) { store.set('save', null); buildMenu(); } };
+    rb.querySelector('[data-act=restart]').onclick = () => { store.set('save', null); startCity(sm.id, !!sv.relaxed); };
+    drawPreview(rb.querySelector('canvas'), sm);
+  }
   g.querySelectorAll('.cityc[data-id]').forEach(b => {
     b.addEventListener('click', () => startCity(b.dataset.id));
     drawPreview(b.querySelector('canvas'), MAPS.find(m => m.id === b.dataset.id));
   });
+  g.querySelectorAll('.cityc[data-locked]').forEach(b => drawPreview(b.querySelector('canvas'), MAPS.find(m => m.id === b.dataset.locked)));
   ULX().menu?.();
 }
 
