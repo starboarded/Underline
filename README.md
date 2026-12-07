@@ -33,6 +33,7 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 | `vendor/supabase.js` | supabase-js 2.120.0 browser build (MIT, see `vendor/supabase-js.LICENSE`). |
 | `supabase/schema.sql` | The games database: players, scores, leaderboard view, stats, admins and access rules. |
 | `favicon.svg`, `favicon-32.png`, `apple-touch-icon.png` | Tab and home-screen icons. |
+| `google8b61c00b9c3df50d.html` | Proves to Google Search Console that this site is yours; leave it in place. |
 | `dist/underline.html` | Single-file build for offline play, without sign-in (not linked from the site). |
 | `tools/build_single.py` | Rebuilds `dist/underline.html` from the files above. |
 | `tools/difficulty.js` | Plays every city with a bot many times and reports scores and days survived; use it after changing `RULES` or `PACE` in `game.js`. |
