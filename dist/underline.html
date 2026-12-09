@@ -978,7 +978,7 @@ function board(T) {
     if (T.pax.length > capLeft(T)) { const p = T.pax.pop(); if (p.dest === S.shape) deliver(S); else S.wait.push(p); T.act += bt; return true; }
     detachCars(T);
   }
-  if (T.pax.length < capLeft(T)) for (let k = 0; k < S.wait.length; k++) if (boardOK(S.wait[k], L, T.at, nx)) { T.pax.push(S.wait.splice(k, 1)[0]); T.act += bt; return true; }
+  if (T.pax.length < capLeft(T)) for (let k = 0; k < S.wait.length; k++) if (boardOK(S.wait[k], L, T.at, nx)) { const p = S.wait.splice(k, 1)[0]; p.from = S; T.pax.push(p); T.act += bt; return true; }
   return false;
 }
 function finishLeave(T) {
@@ -1072,14 +1072,22 @@ function bestAt(X, S, skip) {
   for (const [L, i, d] of (G.rat && G.rat.get(S)) || []) if (L !== skip) b = Math.min(b, ride(X, L, i, d));
   return b;
 }
+// A rider boards any train that gets them there within SLACK trips of the best way from this stop, so a
+// line that takes a stop longer still carries them instead of passing them by. Once aboard they stay at
+// least to the next stop (see alight). SLACK is below 1 + the cheapest change (an interchange's), so a
+// rider who later gets off for something better and boards again is always closer than before: nobody
+// hops between trains for ever.
+const SLACK = 1.5;
 function boardOK(p, L, i, nx) {
   if (L.closing || !nx) return false;
   const best = bestAt(p.dest, L.st[i]);
   if (!isFinite(best)) return false;
-  return ride(p.dest, L, i, nx.dir) <= best + 1e-6;
+  return ride(p.dest, L, i, nx.dir) <= best + SLACK + 1e-6;
 }
 function alight(p, L, i, nx) {
-  const X = p.dest, S = L.st[i], stay = ride(X, L, i, nx.dir);
+  const X = p.dest, S = L.st[i];
+  if (p.from === S) return false;   // just boarded here
+  const stay = ride(X, L, i, nx.dir);
   let alt = (S.ix ? TRANSFER * .5 : TRANSFER) + bestAt(X, S, L);
   const back = stepOf(L, i, -nx.dir);
   if (back[0] !== nx.j && has(lineDirs(L), -nx.dir)) alt = Math.min(alt, REVERSE + ride(X, L, i, -nx.dir));
@@ -2097,7 +2105,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) autos
 window.addEventListener('pagehide', autosave);
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
 window.UL = { menu() { if (!G) buildMenu(); }, get playing() { return !!G; }, saveStats, lifetime };
-window.__ul = { RULES, PACE, UNLOCK, get G() { return G; }, start: startCity, snapshot, restore, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned = Math.min(MAX_LINES, G.linesOwned + 1); else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, updCam, viewF, teeParts, ghostSegs, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
+window.__ul = { RULES, PACE, UNLOCK, get G() { return G; }, start: startCity, snapshot, restore, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned = Math.min(MAX_LINES, G.linesOwned + 1); else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, updCam, viewF, teeParts, ghostSegs, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, boardOK, nextOf, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
 })();
 
 </script>
