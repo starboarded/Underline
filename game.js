@@ -36,9 +36,11 @@ const COMMON = ['circle','triangle','square'];
 // turning up at one station at once, from week 2); pile (how much faster the overflow timer runs per
 // rider over capacity); fail (how long a station may stay overcrowded, as a share of FAIL_T); spDay and
 // spGap (the day the first special station can appear, and the days between new special shapes).
-// Tier 1 is the base game. Later tiers start busier and keep getting busier, tested with a bot that
-// plays every city many times (tools/difficulty.js). Its median scores: tier 1 about 500-630, tier 2
-// 310-420, tier 3 265-285, Sydney about 190; median games last 7, 5, 3.5 and 3 weeks.
+// offers is the city's weekly upgrade list (see offersFor). Tier 1 is the base game. Later tiers start
+// busier and keep getting busier, tested with a bot that plays every city many times (tools/difficulty.js).
+// Its median scores: tier 1 about 620-710, tier 2 410-455, tier 3 330-345, Sydney about 285; its games
+// last about 7, 5.5, 4 and 3.5 weeks. The weekly lists and paces were chosen so the bot does about as
+// well as it did when upgrades were drawn at random, without the games lost to a crossing never offered.
 const RULES = {
   london:   {lines:3, trains:3, cross:3, speed:1,    spawn:1,    ramp:0, burst:0, pile:0, fail:1,   spDay:8, spGap:12, special:['pentagon','star','diamond','cross'], offers:'LX LC CI XL CI LC XI CI', blurb:'The Thames loops through the middle. Three tunnels to start.'},
   paris:    {lines:3, trains:3, cross:3, speed:1,    spawn:1.12, ramp:0, burst:0, pile:0, fail:1,   spDay:8, spGap:12, special:['diamond','star','drop','pentagon'], offers:'LX LC CI XL CI LC XI CI', blurb:'Compact and quick: stations appear faster along the Seine.'},
@@ -56,7 +58,7 @@ const UNLOCK = {
   istanbul: { from: 'budapest', score: 300 },
   hongkong: { from: 'seattle',  score: 450 },
   newyork:  { from: 'istanbul', score: 450 },
-  sydney:   { from: 'hongkong', score: 600 },
+  sydney:   { from: 'hongkong', score: 500 },
 };
 const COMING_SOON = 1;   // placeholder tiles for cities still to come
 
