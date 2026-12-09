@@ -1031,7 +1031,7 @@ function startCity(id) {
   G.mask = buildMask(m);
   for (const sh of shuffle(COMMON.slice())) addStation(sh, VIEW_MIN);
   drag = null; cam.ready = false; hudDirty = true;
-  $('#menu').hidden = true; $('#hud').hidden = false; closeVeil();
+  $('#menu').hidden = true; $('#hud').hidden = false; closeVeil(); $('#viewbar').hidden = true;
   $('#cityName').textContent = m.name;
   setSpeed(1);
 }
@@ -1113,7 +1113,7 @@ function countTime(real) {
 // The game saves every 8 in-game hours, whenever the player pauses (pause button, Space or the pause
 // menu), and on the way out: back to the main menu, or the page hidden or closed.
 function autosave() { saveStats(); const s = snapshot(); if (s) store.set('save', s); }
-function toMenu() { autosave(); G = null; drag = null; closeVeil(); $('#hud').hidden = true; $('#menu').hidden = false; buildMenu(); }
+function toMenu() { autosave(); G = null; drag = null; closeVeil(); $('#viewbar').hidden = true; $('#hud').hidden = true; $('#menu').hidden = false; buildMenu(); }
 function setSpeed(s, byPlayer = false) {
   if (!G) return;
   const was = G.speed;
@@ -1180,9 +1180,10 @@ function gameOver(S) {
       <div class="stat">${G.score}</div><p>riders carried in ${wk} week${wk === 1 ? '' : 's'} and ${dd} day${dd === 1 ? '' : 's'}${isBest ? ', a new best for ' + G.m.name : prev ? ' (best ' + prev.score + ')' : ''}.
       ${G.stations.length} stations, ${G.lines.filter(l => !l.closing).length} lines, ${G.trains.length + G.inv.trains} trains.</p>
       ${G.newly ? `<p class="unl"><svg class="lock" width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><rect x="1.5" y="7.5" width="13" height="9.5" rx="2" fill="currentColor"/><path d="M4.5 7.5V5a3.5 3.5 0 0 1 7 0" fill="none" stroke="currentColor" stroke-width="2"/></svg><span><b>${G.newly.map(cityName).join(' and ')} unlocked.</b> Find ${G.newly.length > 1 ? 'them' : 'it'} in the main menu.</span></p>` : ''}
-      <div class="row"><button class="btn pri" id="again">Play again</button><button class="btn" id="relax">Continue in relaxed mode</button><button class="btn" id="toCities">Main menu</button></div>
-      <p class="small">Relaxed mode keeps this network running with no overcrowding. Riders carried from then on don't go on a leaderboard or count toward unlocking cities.</p>`);
+      <div class="row"><button class="btn pri" id="again">Play again</button><button class="btn" id="viewMap">View map</button><button class="btn" id="relax">Continue in relaxed mode</button><button class="btn" id="toCities">Main menu</button></div>
+      <p class="small">View map shows the whole network as it stood when the station overflowed, frozen, to look over or screenshot. Relaxed mode keeps this network running with no overcrowding. Riders carried from then on don't go on a leaderboard or count toward unlocking cities.</p>`);
     $('#again').onclick = () => startCity(G.m.id);
+    $('#viewMap').onclick = () => viewMap(true);
     $('#relax').onclick = continueRelaxed;
     $('#toCities').onclick = toMenu;
     $('#again').focus();
@@ -1198,7 +1199,17 @@ function continueRelaxed() {
   closeVeil(); hudDirty = true;
   autosave();
 }
+// After a loss: the whole network as it stood at the overflow, frozen (nothing moves once G.over is set),
+// with the results card out of the way; the overflowed station keeps its red ring. The card stays as it
+// was (its leaderboard part included) and comes back from the bar, Escape or the menu button.
+function viewMap(on) {
+  if (!G || !G.over) return;
+  G.over.view = on;
+  $('#veil').hidden = on; $('#viewbar').hidden = !on;
+  (on ? $('#viewBack') : $('#viewMap'))?.focus();
+}
 function pauseMenu() {
+  if (G && G.over && G.over.view) { viewMap(false); return; }
   if (!G || G.over || G.modal) return;
   G.paused = true; autosave();
   openVeil(`<h2>Paused</h2><p>${G.m.name}${G.relaxed ? ' (relaxed)' : ''}, ${G.score} riders so far.</p>
@@ -1262,7 +1273,7 @@ function camGoal() {
 }
 function updCam(dt) {
   const g = camGoal();
-  if (G.over) { const S = G.over.S, s2 = g.s * 1.35; g.ox = g.ox - S.x * s2 * .6; g.oy = g.oy - S.y * s2 * .6; g.s = s2; }
+  if (G.over && !G.over.view) { const S = G.over.S, s2 = g.s * 1.35; g.ox = g.ox - S.x * s2 * .6; g.oy = g.oy - S.y * s2 * .6; g.s = s2; }
   if (!cam.ready) { Object.assign(cam, g); cam.ready = true; return; }
   const k = 1 - Math.exp(-dt * 2.5);
   cam.s += (g.s - cam.s) * k; cam.ox += (g.ox - cam.ox) * k; cam.oy += (g.oy - cam.oy) * k;
@@ -1546,6 +1557,7 @@ $('#sp0').onclick = () => setSpeed(0, true);
 $('#sp1').onclick = () => setSpeed(1);
 $('#sp2').onclick = () => setSpeed(2);
 $('#menuBtn').onclick = pauseMenu;
+$('#viewBack').onclick = () => viewMap(false);
 function soundUI() { const b = $('#sndBtn'); b.setAttribute('aria-pressed', String(SND.on)); b.setAttribute('aria-label', SND.on ? 'Sound on' : 'Sound off'); b.classList.toggle('off', !SND.on); }
 $('#sndBtn').onclick = () => { SND.on = !SND.on; store.set('sound', SND.on); soundUI(); sfx('line'); };
 soundUI();

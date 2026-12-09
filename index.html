@@ -64,6 +64,9 @@ button{font:inherit;color:inherit}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 #hint{position:absolute;bottom:92px;left:50%;transform:translateX(-50%);font-size:16px;font-weight:600;color:var(--ink);background:rgba(255,255,255,.88);padding:8px 14px;border-radius:9px;border:1px solid var(--edge);text-align:center;max-width:calc(100vw - 32px)}
 #hint:empty{display:none}
+#viewbar{bottom:92px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:6px 6px 6px 14px;font-size:15px;font-weight:600;white-space:nowrap}
+#viewbar[hidden]{display:none}
+#viewbar .btn{height:38px;padding:0 14px}
 .veil{position:fixed;inset:0;background:rgba(236,238,231,.55);display:grid;place-items:center;padding:16px;backdrop-filter:blur(2px)}
 .card{background:var(--card);border-radius:16px;border:1px solid var(--edge);box-shadow:0 12px 40px rgba(26,31,41,.16);padding:24px;width:min(520px,100%)}
 .card h2{margin:0 0 4px;font-size:32px;line-height:1.05;letter-spacing:-.02em}
@@ -136,6 +139,7 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
  .bc{bottom:66px;padding:9px 10px;gap:6px}.tab{width:24px}
  #hud .bl{left:50%;transform:translateX(-50%)}.item{height:44px;padding:0 8px 0 6px}
  #hint{bottom:128px;font-size:15px}
+ #viewbar{bottom:122px;font-size:14px;gap:8px;padding:5px 5px 5px 11px}
  .choices{grid-template-columns:1fr}
 }
 @media(min-width:641px) and (max-height:500px){
@@ -145,12 +149,14 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
  #hud .bl{bottom:8px;left:8px;padding:3px}.item{height:42px}
  .bc{bottom:8px;padding:10px 12px}
  #hint{bottom:66px;font-size:15px}
+ #viewbar{bottom:62px}
 }
 @media(max-width:480px){
  .tr{gap:3px;padding:5px 5px 5px 10px}.riders span{display:none}.riders b{font-size:22px}
  .speed{padding:2px}.speed button,.iconbtn{width:31px;height:34px}
  .tl{padding:6px 9px 7px}.when{gap:5px;font-size:13px}
 }
+@media(max-width:400px){#viewbar span{display:none}#viewbar{padding:5px}}
 </style>
 </head>
 <body>
@@ -205,12 +211,13 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
   <div class="panel bc" id="tabs" aria-label="Lines"></div>
   <div id="toast" role="status"></div>
   <div id="hint"></div>
+  <div class="panel" id="viewbar" hidden><span>The network when it shut down</span><button class="btn" id="viewBack">Back to results</button></div>
 </div>
 
 <div class="veil" id="veil" hidden><div class="card" id="card" role="dialog" aria-modal="true"></div></div>
 
 <script src="maps.js?v=254e2241"></script>
-<script src="game.js?v=143f9148"></script>
+<script src="game.js?v=bbd996c9"></script>
 <!--online--><script src="online.js?v=be16c0cf"></script><!--/online-->
 </body>
 </html>
