@@ -295,7 +295,7 @@ const expo = m => -Math.log(1 - Math.random()) * m;
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem('underline.' + k)); } catch (e) { return null; } },
-  set(k, v) { try { localStorage.setItem('underline.' + k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
+  set(k, v) { try { localStorage.setItem('underline.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } }   // false: storage unavailable or full
 };
 
 let G = null, drag = null, W = 0, H = 0, DPR = 1, lastT = 0, hudDirty = true, touch = false;
@@ -1245,8 +1245,9 @@ function crowd(dt) {
 
 // ---------- game flow ----------
 // Every game starts in standard mode; relaxed mode is only reached by continuing after a station overflows.
-function startCity(id) {
+function startCity(id, fresh = true) {
   const m = MAPS.find(x => x.id === id); if (!m) return;
+  saveSeen = undefined; superseded = false; editDue = false;
   prepMap(m); COLORS = PALETTES[m.id] || PALETTES.london;
   G = { m, R: RULES[m.id] || RULES.london, relaxed: false, t: 0, day: 0, speed: 1, lastSpeed: 1, over: null, modal: null, paused: false,
     stations: [], lines: [], trains: [], score: 0, nid: 1, fx: [], linesOwned: 0, inv: {}, crossTotal: 0,
@@ -1259,10 +1260,12 @@ function startCity(id) {
   $('#menu').hidden = true; $('#hud').hidden = false; closeVeil(); $('#viewbar').hidden = true;
   $('#cityName').textContent = m.name;
   setSpeed(1);
+  if (fresh) autosave();   // the new game is the saved one from the start
 }
 function snapshot() {
   if (!G || G.over) return null;
-  const live = l => !l.closing && l.st.length >= (l.loop ? 3 : 2);
+  // a line still being drawn gets its train when the drag ends, so a save taken mid-drag leaves it out
+  const live = l => !l.closing && l.st.length >= (l.loop ? 3 : 2) && !(drag && drag.fresh && drag.L === l);
   const inv = { ...G.inv }, pend = T => T.carOut ? T.carOut.length : 0, inc = new Map();
   for (const T of G.trains) for (const to of T.carOut || []) {
     if (to && G.trains.includes(to) && !to.leaving && live(to.line)) inc.set(to, (inc.get(to) || 0) + 1); else inv.cars++;
@@ -1281,21 +1284,26 @@ function snapshot() {
     lines: G.lines.filter(live).map(l => ({ id: l.id, ci: l.ci, st: l.st.map(x => x.id), loop: l.loop, flips: [...l.flips].map(([k, v]) => [k, +v]), keep: [...(l.keep || [])] })),
     trains: G.trains.filter(t => live(t.line) && t.leaving !== 'stock').map(t => ({ line: t.line.id, d: t.d, dir: t.dir, v: t.v, state: t.state, at: t.at, tgt: t.tgt, dwT: t.dwT, act: t.act, cars: t.cars - pend(t) + (inc.get(t) || 0), pax: t.pax.map(p => p.dest), to: t.leaving && t.leaving.line ? { line: t.leaving.line.id, x: t.leaving.x, y: t.leaving.y } : null })).concat(arrived) };
 }
+// Missing fields (an older or damaged save) fall back to a new game's values; restore throws only on a save
+// too broken to rebuild, and resumeSave catches that.
 function restore(d) {
-  if (!d || d.v !== 1) return false;
-  const m = MAPS.find(x => x.id === d.map); if (!m) return false;
-  startCity(d.map);
-  Object.assign(G, { relaxed: !!d.relaxed, pw: d.pw || PW, ph: d.ph || PH, t: d.t, day: d.day, score: d.score, nid: d.nid, linesOwned: d.linesOwned, inv: { ...d.inv }, crossTotal: d.crossTotal, nextStation: d.nextStation, nextGap: d.nextGap || 22, extraF: d.extraF || 0, viewMax: d.viewMax || 0, fullT: d.fullT ?? null, crowdT: d.crowdT, specialsPlaced: d.specialsPlaced, lastSpeed: d.lastSpeed || 1 });
-  G.stations = d.stations.map(s => ({ ...s, wait: s.wait.map(x => ({ dest: x })) }));
+  if (!validSave(d)) return false;
+  startCity(d.map, false);
+  const ids = [...d.stations, ...d.lines].map(x => x.id).filter(Number.isFinite);
+  Object.assign(G, { relaxed: !!d.relaxed, pw: d.pw || PW, ph: d.ph || PH, t: d.t, day: d.day, score: d.score, nid: Math.max(d.nid || 1, ...ids.map(i => i + 1)),
+    linesOwned: d.linesOwned ?? G.linesOwned, inv: { trains: 0, cars: 0, ix: 0, ...d.inv }, crossTotal: d.crossTotal ?? G.crossTotal, nextStation: d.nextStation ?? G.nextStation,
+    nextGap: d.nextGap || 22, extraF: d.extraF || 0, viewMax: d.viewMax || 0, fullT: d.fullT ?? null, crowdT: d.crowdT, specialsPlaced: d.specialsPlaced || 0, lastSpeed: d.lastSpeed || 1 });
+  G.stations = d.stations.map(s => ({ ...s, oc: s.oc || 0, wait: (s.wait || []).map(x => ({ dest: x })) }));
   const byId = new Map(G.stations.map(s => [s.id, s]));
-  G.lines = d.lines.map(l => ({ id: l.id, ci: l.ci, st: l.st.map(i => byId.get(i)).filter(Boolean), loop: l.loop, flips: new Map((l.flips || []).map(f => Array.isArray(f) ? [f[0], +f[1]] : [f, 1])), keep: new Map(l.keep || []), shapeAt: new Map(), segs: [], hd: [], path: null, closing: false, sig: '' }));
+  G.lines = d.lines.map(l => ({ id: l.id, ci: l.ci, st: l.st.map(i => byId.get(i)).filter(Boolean), loop: l.loop, flips: new Map((l.flips || []).map(f => Array.isArray(f) ? [f[0], +f[1]] : [f, 1])), keep: new Map(l.keep || []), shapeAt: new Map(), segs: [], hd: [], path: null, closing: false, sig: '' }))
+    .filter(l => l.st.length >= (l.loop ? 3 : 2));
   G.trains = []; rebuildAll();
   const lineById = new Map(G.lines.map(l => [l.id, l]));
   for (const t of d.trains) {
-    const L = lineById.get(t.line); if (!L || !L.path) { G.inv.trains++; G.inv.cars += t.cars; continue; }
+    const L = lineById.get(t.line); if (!L || !L.path) { G.inv.trains++; G.inv.cars += t.cars || 0; continue; }
     const n = L.path.st.length;
-    G.trains.push({ id: G.nid++, line: L, d: clamp(t.d, 0, L.path.total), dir: t.dir, v: t.v, state: t.state, at: clamp(t.at, 0, n - 1), tgt: clamp(t.tgt, 0, n - 1), dwT: t.dwT, act: t.act, cars: t.cars,
-      pax: t.pax.map(x => ({ dest: x })), vis: { x: 0, y: 0 }, leaving: t.to && lineById.get(t.to.line) ? { line: lineById.get(t.to.line), x: t.to.x, y: t.to.y } : null });
+    G.trains.push({ id: G.nid++, line: L, d: clamp(t.d || 0, 0, L.path.total), dir: t.dir === -1 ? -1 : 1, v: t.v || 0, state: t.state || 'move', at: clamp(t.at || 0, 0, n - 1), tgt: clamp(t.tgt || 0, 0, n - 1), dwT: t.dwT || 0, act: t.act || 0, cars: t.cars || 0,
+      pax: (t.pax || []).map(x => ({ dest: x })), vis: { x: 0, y: 0 }, leaving: t.to && lineById.get(t.to.line) ? { line: lineById.get(t.to.line), x: t.to.x, y: t.to.y } : null });
   }
   G.routesDirty = true; hudDirty = true; cam.ready = false;
   setSpeed(d.speed || 0);
@@ -1335,16 +1343,87 @@ function countTime(real) {
   const running = G.speed > 0 && !G.paused && !G.modal;
   if (performance.now() - lastInput < (running ? 600000 : 120000)) stat.sec += Math.min(real, 1);
 }
-// The game saves every 8 in-game hours, whenever the player pauses (pause button, Space or the pause
-// menu), and on the way out: back to the main menu, or the page hidden or closed.
-function autosave() { saveStats(); const s = snapshot(); if (s) store.set('save', s); }
-function toMenu() { autosave(); G = null; drag = null; closeVeil(); $('#viewbar').hidden = true; $('#hud').hidden = true; $('#menu').hidden = false; buildMenu(); }
+// ---------- saving ----------
+// One saved game, in localStorage under underline.save. The game saves when a city starts, every 8 in-game
+// hours while it runs, after every change the player makes (a line drawn or changed, a train, carriage or
+// interchange placed, an upgrade picked), paused or not, whenever the player pauses, and on the way out: back
+// to the main menu, or the page hidden, frozen or closed. A save identical to the one already stored isn't
+// written again.
+// Each tab remembers what it last read from or wrote to the slot (saveSeen). If the slot holds anything else
+// when this tab goes to save, another tab has saved since, and this tab stops saving (superseded), so a tab
+// left open in the background can't put an older game over newer progress when it is hidden or closed. Coming
+// back to it asks which game to keep (staleCard).
+const SAVE_KEY = 'underline.save';
+let saveSeen;            // undefined: nothing read or written yet in this game, so its first save may replace whatever is there
+let superseded = false, staleOpen = false, saveWarned = false, editDue = false, menuStale = false;
+function validSave(d) {
+  return !!d && d.v === 1 && MAPS.some(m => m.id === d.map) && [d.t, d.day, d.score].every(Number.isFinite) &&
+    Array.isArray(d.stations) && Array.isArray(d.lines) && Array.isArray(d.trains);
+}
+function readSave() { const d = store.get('save'); return validSave(d) ? d : null; }
+// Writes the save slot (json, or null to empty it). False only when the browser refused to store it.
+function writeSave(json) {
+  if (superseded) return true;
+  try {
+    const cur = localStorage.getItem(SAVE_KEY);
+    if (saveSeen !== undefined && cur !== saveSeen) { superseded = true; return true; }   // another tab saved since
+    if (json === cur) { saveSeen = json; return true; }
+    if (json === null) localStorage.removeItem(SAVE_KEY);
+    else {
+      try { localStorage.setItem(SAVE_KEY, json); } catch (e) {
+        // storage full: clear the old save and the set-aside one to make room; put the old one back if that isn't enough
+        localStorage.removeItem(SAVE_KEY); localStorage.removeItem('underline.saveBad');
+        try { localStorage.setItem(SAVE_KEY, json); } catch (e2) { if (cur !== null) try { localStorage.setItem(SAVE_KEY, cur); } catch (e3) { /* gone */ } throw e2; }
+      }
+    }
+    saveSeen = json; return true;
+  } catch (e) { return false; }
+}
+function autosave() {
+  saveStats();
+  const s = snapshot(); if (!s) return;
+  if (!writeSave(JSON.stringify(s)) && !saveWarned) { saveWarned = true; toast('This browser isn’t letting the game save: it’s blocking or out of storage', 6000); }
+}
+function clearSave() { writeSave(null); }
+// Opens the saved game. One this version can't open is set aside (underline.saveBad) and cleared, so the menu
+// never keeps offering a game that won't load.
+function resumeSave() {
+  let raw = null, d = null, ok = false;
+  try { raw = localStorage.getItem(SAVE_KEY); d = JSON.parse(raw); } catch (e) { d = null; }
+  try { ok = restore(d); } catch (e) { console.error('Underline: the saved game failed to load', e); ok = false; }
+  if (ok) { saveSeen = raw; return true; }
+  G = null; drag = null; showMenu();
+  try { if (raw) localStorage.setItem('underline.saveBad', raw); localStorage.removeItem(SAVE_KEY); } catch (e) { /* storage unavailable */ }
+  buildMenu();
+  if (raw) toast('The saved game couldn’t be opened, so it was cleared', 4000);
+  return false;
+}
+// Another tab saved after this one: pause, and let the player load that save or carry on with this game.
+function staleCard() {
+  const sv = readSave(), sm = sv && MAPS.find(m => m.id === sv.map);
+  G.paused = true;
+  openVeil(`<h2>Saved in another tab</h2><p>Underline saved from another tab after this one, so this tab stopped saving rather than put an older game over it.</p>
+    <p>${sm ? `The saved game is ${sm.name}${sv.relaxed ? ' (relaxed)' : ''}: week ${Math.floor(sv.day / 7) + 1}, ${DAYN[sv.day % 7]}, ${sv.score} riders.` : 'No game is saved now.'}</p>
+    <div class="row">${sv ? '<button class="btn pri" id="stLoad">Load the saved game</button>' : ''}<button class="btn${sv ? '' : ' pri'}" id="stKeep">Keep playing this one</button><button class="btn" id="toCities">Main menu</button></div>
+    <p class="small">Keep playing this one and it becomes the saved game instead.</p>`);
+  staleOpen = true;
+  if (sv) $('#stLoad').onclick = resumeSave;
+  $('#stKeep').onclick = () => { superseded = false; saveSeen = undefined; G.paused = false; closeVeil(); autosave(); };
+  $('#toCities').onclick = toMenu;
+  $('#card .btn').focus();
+}
+window.addEventListener('storage', e => {
+  if (e.key !== null && e.key !== SAVE_KEY) return;
+  if (G) { if (e.newValue !== saveSeen) superseded = true; }
+  else menuStale = true;   // the menu's Resume tile is out of date
+});
+function showMenu() { closeVeil(); $('#viewbar').hidden = true; $('#hud').hidden = true; $('#menu').hidden = false; }
+function toMenu() { autosave(); G = null; drag = null; showMenu(); buildMenu(); }
 function setSpeed(s, byPlayer = false) {
   if (!G) return;
-  const was = G.speed;
   G.speed = s; if (s) G.lastSpeed = s;
   ['sp0', 'sp1', 'sp2'].forEach((id, i) => $('#' + id).setAttribute('aria-pressed', String(i === s)));
-  if (byPlayer && was && !s) autosave();   // the player paused
+  if (byPlayer && !s) autosave();   // the player paused
 }
 // Weekly upgrades: each city has a fixed list, the same in every game, so a score never depends on the luck of
 // the draw. Entry n is the pair offered at the end of week n: L a new line, X two more crossings, C a carriage,
@@ -1384,13 +1463,13 @@ function showWeek() {
     else if (c === 'carriage') G.inv.cars++;
     else if (c === 'interchange') G.inv.ix++;
     else G.crossTotal += 2;
-    G.modal = null; hudDirty = true; closeVeil();
+    G.modal = null; hudDirty = true; closeVeil(); editDue = true;
   }));
   const f = document.querySelector('.choice'); if (f) f.focus();
 }
 function gameOver(S) {
   G.over = { S, at: performance.now() }; sfx('over');
-  store.set('save', null);
+  clearSave();
   const bk = 'best.' + G.m.id, prev = bestOf(G.m.id);
   const rec = { score: G.score, days: Math.floor(G.t / DAY) };
   const isBest = !prev || G.score > prev.score;
@@ -1445,8 +1524,8 @@ function pauseMenu() {
   $('#toCities').onclick = toMenu;
   $('#resume').focus();
 }
-function openVeil(html) { $('#card').innerHTML = html; $('#veil').hidden = false; }
-function closeVeil() { $('#veil').hidden = true; $('#card').innerHTML = ''; }
+function openVeil(html) { staleOpen = false; $('#card').innerHTML = html; $('#veil').hidden = false; }
+function closeVeil() { staleOpen = false; $('#veil').hidden = true; $('#card').innerHTML = ''; }
 const controlsHTML = () => $('#controls').content.querySelector('ul').innerHTML;
 // Settings, from the main menu: account (online.js fills it in), lifetime stats and the controls.
 let settingsOpen = false;
@@ -1684,6 +1763,7 @@ function firstTrain(L) {
 function endDrag(p) {
   const d = drag; drag = null;
   if (!d) return;
+  editDue = true;
   if (d.kind === 'extend') {
     const L = d.L;
     if (L.st.length < 2) closeLine(L);
@@ -1763,7 +1843,7 @@ cv.addEventListener('pointermove', e => {
   const h = G.over || G.modal ? null : pick(p);
   cv.style.cursor = !h || h.kind === 'lone' ? 'default' : h.kind === 'station' ? 'pointer' : 'grab';
 });
-const up = e => { if (drag && drag.kind !== 'item') { const p = evPoint(e); if (drag.kind === 'done') drag = null; else endDrag(p); cv.style.cursor = 'default'; } };
+const up = e => { if (drag && drag.kind !== 'item') { const p = evPoint(e); if (drag.kind === 'done') { drag = null; editDue = true; } else endDrag(p); cv.style.cursor = 'default'; } };
 cv.addEventListener('pointerup', up);
 cv.addEventListener('pointercancel', up);
 $('#inv').addEventListener('pointerdown', e => {
@@ -1790,7 +1870,7 @@ window.addEventListener('keydown', e => {
   if (!G) { if (e.key === 'Escape') closeSettings(); return; }
   if (e.code === 'Space' && !G.modal && !G.over && !G.paused) { e.preventDefault(); setSpeed(G.speed ? 0 : G.lastSpeed || 1, true); }
   else if ((e.key === '1' || e.key === '2') && !G.modal && !G.over && !G.paused) setSpeed(+e.key);
-  else if (e.key === 'Escape') { if (G.paused) { G.paused = false; closeVeil(); } else pauseMenu(); }
+  else if (e.key === 'Escape') { if (staleOpen) return; if (G.paused) { G.paused = false; closeVeil(); } else pauseMenu(); }
 });
 window.addEventListener('resize', resize);
 // The view sizes itself, so a game can't be zoomed: no trackpad pinch or ctrl+wheel, no Safari gesture
@@ -2109,7 +2189,8 @@ function drawPreview(c, m) {
 }
 const LOCK = '<svg class="lock" width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><rect x="1.5" y="7.5" width="13" height="9.5" rx="2" fill="currentColor"/><path d="M4.5 7.5V5a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
 function buildMenu() {
-  const g = $('#cities'), sv = store.get('save'), sm = sv && MAPS.find(m => m.id === sv.map);
+  const g = $('#cities'), sv = readSave(), sm = sv && MAPS.find(m => m.id === sv.map);
+  menuStale = false;
   const resume = sm ? `<div class="cityc resume" data-resume="1"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">Resume ${sm.name}</span><span class="ct">Saved game${sv.relaxed ? ', relaxed' : ''}: week ${Math.floor(sv.day / 7) + 1}, ${DAYN[sv.day % 7]}</span><span class="blurb">${sv.score} riders so far on ${sv.lines.length} line${sv.lines.length === 1 ? '' : 's'}.</span>
     <span class="rbtns"><button class="btn pri" data-act="resume">Resume</button><button class="btn" data-act="restart">Restart</button></span></span></div>` : '';
   const cities = CITY_ORDER.map(id => MAPS.find(m => m.id === id)).filter(Boolean).concat(MAPS.filter(m => !CITY_ORDER.includes(m.id)));
@@ -2123,8 +2204,8 @@ function buildMenu() {
   }).join('') + '<div class="cityc soon"><div class="soonart" aria-hidden="true"><svg viewBox="0 0 160 90"><path d="M14 68h44l28-28h60" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-dasharray="2 12"/><circle cx="14" cy="68" r="8" fill="none" stroke="currentColor" stroke-width="4"/><rect x="78" y="32" width="16" height="16" fill="none" stroke="currentColor" stroke-width="4"/><path d="M146 30l9 16h-18z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/></svg></div><span class="tx"><span class="nm">Coming soon</span><span class="blurb">More cities are on the way.</span></span></div>'.repeat(COMING_SOON);
   const rb = g.querySelector('[data-resume]');
   if (rb) {
-    rb.querySelector('[data-act=resume]').onclick = () => { if (!restore(store.get('save'))) { store.set('save', null); buildMenu(); } };
-    rb.querySelector('[data-act=restart]').onclick = () => { store.set('save', null); startCity(sm.id); };
+    rb.querySelector('[data-act=resume]').onclick = resumeSave;
+    rb.querySelector('[data-act=restart]').onclick = () => startCity(sm.id);   // the new game replaces the save
     drawPreview(rb.querySelector('canvas'), sm);
   }
   g.querySelectorAll('.cityc[data-id]').forEach(b => {
@@ -2148,24 +2229,29 @@ function frame(ts) {
       // stopped: a train an edit moved still settles onto its route, so it sits on what is drawn for it
       const k = Math.exp(-dt * 7); for (const T of G.trains) { T.vis.x *= k; T.vis.y *= k; }
     }
+    if (editDue && !drag) { editDue = false; autosave(); }
+    if (superseded && !staleOpen && !document.hidden && !G.over && !G.modal && !drag) staleCard();
     updCam(dt);
     hud();
-  }
+  } else if (menuStale && !document.hidden && !$('#menu').hidden) buildMenu();
   render(ts);
   requestAnimationFrame(frame);
 }
 function boot(data) {
   resize();
-  if (!(data && data.game && restore(data.game))) buildMenu();
+  let ok = false;
+  try { ok = !!(data && data.game && restore(data.game)); } catch (e) { console.error(e); }
+  if (!ok) { G = null; showMenu(); buildMenu(); }
   requestAnimationFrame(frame);
 }
 window.claude?.hot?.snapshot?.(() => ({ game: snapshot() }));
 setInterval(saveStats, 10000);   // lifetime minutes and riders; the game itself saves on the schedule above autosave()
 document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
 window.addEventListener('pagehide', autosave);
+document.addEventListener('freeze', autosave);   // Chrome freezing a background tab, which may then be discarded
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
 window.UL = { menu() { if (!G) buildMenu(); }, get playing() { return !!G; }, saveStats, lifetime };
-window.__ul = { RULES, PACE, UNLOCK, get G() { return G; }, start: startCity, snapshot, restore, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned = Math.min(MAX_LINES, G.linesOwned + 1); else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, updCam, viewF, teeParts, ghostSegs, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, boardOK, nextOf, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
+window.__ul = { RULES, PACE, UNLOCK, get G() { return G; }, start: startCity, snapshot, restore, resumeSave, get saving() { return { superseded, staleOpen, editDue, seen: saveSeen === undefined ? 'unset' : saveSeen === null ? 'empty' : 'set' }; }, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned = Math.min(MAX_LINES, G.linesOwned + 1); else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, updCam, viewF, teeParts, ghostSegs, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, boardOK, nextOf, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
 })();
 
 </script>

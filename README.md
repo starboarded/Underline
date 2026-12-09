@@ -20,7 +20,7 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 - Every Monday brings a new train and a choice of two upgrades: a new line (up to 7), two more crossings (bridges or tunnels), a carriage or an interchange. The choices are fixed per city, the same in every game, so scores don't depend on luck: lines and crossings come early and then run out, carriages and interchanges take over later. Each city's list is `offers` in `RULES`.
 - A link between two stations uses one bridge or tunnel however many times it crosses water.
 - A game ends when a station stays overcrowded too long. The player can then view the whole network frozen as it stood (View map, for a screenshot or a closer look) or continue the same network in relaxed mode, where there is no overcrowding; riders carried after that don't go on a leaderboard or count toward unlocking cities.
-- Progress saves in the browser every 8 in-game hours (three times a day), whenever you pause, and when you go back to the main menu or leave the page.
+- Progress saves in the browser when a city starts, every 8 in-game hours (three times a day), right after every change you make (paused or not), whenever you pause, and when you go back to the main menu or leave the page. If another tab saves after this one, this tab stops saving so it can't put an older game over newer progress, and asks which game to keep when you come back to it. A save that can't be opened is cleared, and the game warns you once if the browser won't store saves.
 - Sign in with Google to keep your best score for each city and appear on its leaderboard.
 - Settings (top right of the main menu) holds your username, lifetime minutes played and riders delivered, and the controls.
 
