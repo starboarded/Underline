@@ -16,7 +16,9 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
   | 600 | Hong Kong | Sydney |
 
   Each step is harder: riders and stations arrive faster, crowds of riders turn up at one station at once, a station fails faster the more it overflows, special stations appear sooner, and the city gets busier every week from week 4. Sydney is the hardest. In every city, riders gather three times as fast at a station no line stops at, so a city left with no lines fails in the first week. Cities a player had already played before unlocks existed stay open. The table and the per-city rules are `UNLOCK` and `RULES` at the top of `game.js`; `COMING_SOON` sets how many "Coming soon" tiles the menu shows.
-- The view starts close in on the first stations and widens slowly as the next station comes due, so each new station appears on screen. It reaches the whole map at about 43 stations. Players can't zoom; the view fits any window size and orientation and follows resizes.
+- The view starts close in on the first stations and widens slowly as the next station comes due, so each new station appears on screen. It reaches the whole map at 43 stations, and the city is then complete: no more stations appear, and riders arrive 15% faster every week after, compounding, so every network eventually gives way (`FULL_N` and `GROW` in `game.js`). Players can't zoom; the view fits any window size and orientation and follows resizes.
+- Every Monday brings a new train and a choice of two upgrades: a new line (up to 7), two more crossings (bridges or tunnels), a carriage or an interchange. The choices are fixed per city, the same in every game, so scores don't depend on luck: lines and crossings come early and then run out, carriages and interchanges take over later. Each city's list is `offers` in `RULES`.
+- A link between two stations uses one bridge or tunnel however many times it crosses water.
 - A game ends when a station stays overcrowded too long. The player can then continue the same network in relaxed mode, where there is no overcrowding; riders carried after that don't go on a leaderboard or count toward unlocking cities.
 - Progress saves in the browser every 8 in-game hours (three times a day), whenever you pause, and when you go back to the main menu or leave the page.
 - Sign in with Google to keep your best score for each city and appear on its leaderboard.
@@ -36,7 +38,8 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 | `google8b61c00b9c3df50d.html` | Proves to Google Search Console that this site is yours; leave it in place. |
 | `dist/underline.html` | Single-file build for offline play, without sign-in (not linked from the site). |
 | `tools/build_single.py` | Rebuilds `dist/underline.html` from the files above. |
-| `tools/difficulty.js` | Plays every city with a bot many times and reports scores and days survived; use it after changing `RULES` or `PACE` in `game.js`. |
+| `tools/difficulty.js` | Plays every city with a bot many times and reports scores, days survived and how often it unlocks the next city. After changing `RULES` (including a city's weekly `offers`) or `PACE` in `game.js`, run it with `--search` first to find strong strategies for the new rules. |
+| `tools/bot-strategies.json` | The strongest bot strategy found for each city, which `tools/difficulty.js` plays. |
 
 After changing `index.html`, `game.js`, `maps.js` or `online.js`, run:
 
