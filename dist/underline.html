@@ -1837,8 +1837,49 @@ function strokeCased(pts, color, w) {
   polyPath(pts); ctx.strokeStyle = CASE; ctx.lineWidth = w + 3.2; ctx.stroke();
   ctx.strokeStyle = color; ctx.lineWidth = w; ctx.stroke();
 }
-// Split a polyline into land and water runs; over water (a tunnel or bridge) a line is dotted.
+// Split a polyline into land and water runs; over water (a tunnel or bridge) a line is dotted. The dots are
+// spread evenly over each water run, the first and last a full gap from the solid ends, so no dot sits on a
+// solid stretch. A run too short for one dot that way takes a little from the dry stretches either side
+// (each keeps at least DRY_MIN), and a scrap of land between two water runs is dotted over with them.
+const DOT = LW * 1.9, DRY_MIN = ST_R + 4;
+const plen = P => { let s = 0; for (let k = 1; k < P.length; k++) s += Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1]); return s; };
+// [the first s of P, the rest], sharing the point at s
+function cutAt(P, s) {
+  for (let k = 1; k < P.length; k++) {
+    const [x0, y0] = P[k - 1], [x1, y1] = P[k], l = Math.hypot(x1 - x0, y1 - y0);
+    if (s <= l) { const t = l ? s / l : 0, q = [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]; return [[...P.slice(0, k), q], [q, ...P.slice(k)]]; }
+    s -= l;
+  }
+  return [P.slice(), [P.at(-1)]];
+}
+function dotsAlong(P) {
+  const L = plen(P), n = Math.max(2, Math.min(Math.round(L / DOT), Math.floor(L / (DOT * .9)))), out = [];
+  for (let i = 1; i < n; i++) { const q = cutAt(P, L * i / n)[1][0]; out.push(q); }
+  return out;
+}
 function wetParts(pts) {
+  const parts = wetRuns(pts);
+  // dot over scraps of land between two water runs
+  for (let i = 1; i < parts.length - 1; i++) {
+    const p = parts[i];
+    if (!p.wet && parts[i - 1].wet && parts[i + 1].wet && plen(p.pts) < 2 * DOT) {
+      parts.splice(i - 1, 3, { wet: true, pts: [...parts[i - 1].pts, ...p.pts.slice(1), ...parts[i + 1].pts.slice(1)] }); i--;
+    }
+  }
+  // room for at least one dot a full gap from each solid end
+  for (let i = 0; i < parts.length; i++) {
+    const w = parts[i]; if (!w.wet) continue;
+    const A = parts[i - 1], B = parts[i + 1];
+    let need = 2 * DOT - plen(w.pts);
+    if (need <= 0 || (!A && !B)) continue;
+    const share = A && B ? need / 2 : need;
+    if (A) { const t = Math.min(share, Math.max(0, plen(A.pts) - DRY_MIN)); if (t > 0) { const [keep, cut] = cutAt(A.pts, plen(A.pts) - t); A.pts = keep; w.pts = [...cut, ...w.pts.slice(1)]; need -= t; } }
+    if (B) { const t = Math.min(need, Math.max(0, plen(B.pts) - DRY_MIN)); if (t > 0) { const [cut, keep] = cutAt(B.pts, t); B.pts = keep; w.pts = [...w.pts, ...cut.slice(1)]; } }
+  }
+  for (const p of parts) if (p.wet) p.dots = dotsAlong(p.pts);
+  return parts.filter(p => p.pts.length > 1);
+}
+function wetRuns(pts) {
   const S = [];
   for (let k = 0; k < pts.length - 1; k++) {
     const [x0, y0] = pts[k], [x1, y1] = pts[k + 1], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 2.5));
@@ -1902,10 +1943,10 @@ function drawSegs(segs, col) {
   for (const sg of segs) for (const p of sg.parts) if (!p.wet) { polyPath(p.pts); ctx.stroke(); }
   ctx.strokeStyle = col; ctx.lineWidth = LW;
   for (const sg of segs) for (const p of sg.parts) if (!p.wet) { polyPath(p.pts); ctx.stroke(); }
-  if (segs.some(sg => sg.parts.some(p => p.wet))) {
-    ctx.save(); ctx.setLineDash([0, LW * 1.9]);
-    for (const sg of segs) for (const p of sg.parts) if (p.wet) { polyPath(p.pts); ctx.strokeStyle = CASE; ctx.lineWidth = LW + 3.2; ctx.stroke(); ctx.strokeStyle = col; ctx.lineWidth = LW; ctx.stroke(); }
-    ctx.restore();
+  const dots = []; for (const sg of segs) for (const p of sg.parts) if (p.wet) dots.push(...p.dots);
+  if (dots.length) for (const [r, c] of [[(LW + 3.2) / 2, CASE], [LW / 2, col]]) {
+    ctx.beginPath(); for (const [x, y] of dots) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2); }
+    ctx.fillStyle = c; ctx.fill();
   }
   ctx.strokeStyle = PAPER; ctx.lineWidth = LW - 3.4;
   for (const sg of segs) {
