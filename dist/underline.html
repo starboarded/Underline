@@ -879,9 +879,11 @@ function closeLine(L) {
 function removeLine(L) { const i = G.lines.indexOf(L); if (i >= 0) G.lines.splice(i, 1); hudDirty = true; G.routesDirty = true; }
 
 // ---------- trains ----------
+// A train waiting at a stop faces as if it had just come in, so at the first stop of a line its carriages
+// trail back along the line rather than off its end; leaving, it turns round like any other (depart).
 function mkTrain(L, i) {
   const P = L.path;
-  return { id: G.nid++, line: L, d: P.stopD[i], dir: (!P.loop && i === P.st.length - 1) ? -1 : 1, v: 0, state: 'dwell', at: i, tgt: i, dwT: 0, act: .2, cars: 0, pax: [], vis: { x: 0, y: 0 }, leaving: null };
+  return { id: G.nid++, line: L, d: P.stopD[i], dir: !P.loop && i === 0 ? -1 : 1, v: 0, state: 'dwell', at: i, tgt: i, dwT: 0, act: .2, cars: 0, pax: [], vis: { x: 0, y: 0 }, leaving: null };
 }
 function addTrainAt(L, p) {
   const pr = project(L.path, p);
@@ -944,7 +946,7 @@ function needStop(T, i) {
   const L = T.line, P = L.path, S = P.st[i];
   if (T.leaving || L.closing) return true;
   if (!P.loop && (i === 0 || i === P.st.length - 1)) return true;
-  if (T.carOut && T.carOut.length && T.pax.length > capLeft(T)) return true;
+  if (T.pax.length > capLeft(T)) return true;
   const nx = nextOf(P, i, T.dir);
   for (const p of T.pax) if (p.dest === S.shape || alight(p, L, i, nx)) return true;
   if (T.pax.length < capLeft(T)) for (const p of S.wait) if (boardOK(p, L, i, nx)) return true;
@@ -965,8 +967,16 @@ function arrive(T) {
   T.d = (P.loop && T.dir > 0 && T.tgt === 0) ? 0 : P.stopD[T.tgt];
   T.at = T.tgt; T.state = 'dwell'; T.dwT = 0; T.act = .12; T.v = 0; T.plan = null;
 }
+// At the end of a line a train with carriages doesn't swing round: it drives off the other way from where it
+// stands, so its last car leads, as a real train's would. T.d is always the leading car, so it moves to the old
+// rear and every car stays put (cars beyond the end of the line would all be drawn on the last stop, one over
+// another). T.rev keeps riders drawn in the car they're in.
 function depart(T) {
   const P = T.line.path, nx = nextOf(P, T.at, T.dir);
+  if (!P.loop && nx.dir !== T.dir && T.cars) {
+    const len = Math.min(T.cars * (TLEN + 3), Math.abs(P.stopD[nx.j] - T.d) - 1);
+    if (len > 0) { T.d += nx.dir * len; T.rev = !T.rev; }
+  }
   T.dir = nx.dir; T.tgt = nx.j; T.state = 'move';
   if (P.loop && T.dir < 0 && T.at === 0) T.d = P.total;
 }
@@ -980,11 +990,10 @@ function board(T) {
   const nx = nextOf(P, T.at, T.dir);   // nx.dir: the heading it leaves in
   for (let k = 0; k < T.pax.length; k++) if (T.pax[k].dest === S.shape) { T.pax.splice(k, 1); deliver(S); T.act += bt; return true; }
   for (let k = 0; k < T.pax.length; k++) if (alight(T.pax[k], L, T.at, nx)) { S.wait.push(T.pax.splice(k, 1)[0]); T.act += bt; return true; }
-  if (T.carOut && T.carOut.length) {
-    // carriages leaving at this stop: riders beyond the room that's left get off here, then they go
-    if (T.pax.length > capLeft(T)) { const p = T.pax.pop(); if (p.dest === S.shape) deliver(S); else S.wait.push(p); T.act += bt; return true; }
-    detachCars(T);
-  }
+  // riders beyond the room the train will have (carriages leaving at this stop) get off here, from those cars;
+  // then the carriages go
+  if (T.pax.length > capLeft(T)) { const p = T.rev ? T.pax.shift() : T.pax.pop(); if (p.dest === S.shape) deliver(S); else S.wait.push(p); T.act += bt; return true; }
+  if (T.carOut && T.carOut.length) detachCars(T);
   if (T.pax.length < capLeft(T)) for (let k = 0; k < S.wait.length; k++) if (boardOK(S.wait[k], L, T.at, nx)) { const p = S.wait.splice(k, 1)[0]; p.from = S; T.pax.push(p); T.act += bt; return true; }
   return false;
 }
@@ -1267,8 +1276,13 @@ function snapshot() {
   // a line still being drawn gets its train when the drag ends, so a save taken mid-drag leaves it out
   const live = l => !l.closing && l.st.length >= (l.loop ? 3 : 2) && !(drag && drag.fresh && drag.L === l);
   const inv = { ...G.inv }, pend = T => T.carOut ? T.carOut.length : 0, inc = new Map();
-  for (const T of G.trains) for (const to of T.carOut || []) {
-    if (to && G.trains.includes(to) && !to.leaving && live(to.line)) inc.set(to, (inc.get(to) || 0) + 1); else inv.cars++;
+  const kept = G.trains.filter(t => live(t.line) && t.leaving !== 'stock'), keptIx = new Map(kept.map((t, i) => [t, i]));
+  const target = to => to && keptIx.has(to) && !to.leaving;
+  // A carriage pulled off a train that is saved as it is stays pending, to uncouple at that train's next stop
+  // where riders the smaller train can't hold get off. (Settling it now would leave them aboard a train too
+  // small for them.) From a train that isn't saved as itself, it is settled now: onto its new train, or to stock.
+  for (const T of G.trains) if (!keptIx.has(T)) for (const to of T.carOut || []) {
+    if (target(to)) inc.set(to, (inc.get(to) || 0) + 1); else inv.cars++;
   }
   // a train finishing up on a deleted line but promised to a new one is saved as already there
   const promised = T => !live(T.line) && !!T.leaving && typeof T.leaving === 'object' && G.lines.includes(T.leaving.line) && live(T.leaving.line);
@@ -1276,13 +1290,14 @@ function snapshot() {
   const arrived = G.trains.filter(promised).map(T => {
     const L2 = T.leaving.line, P2 = L2.path; let bi = 0, bd = 1e9;
     P2.st.forEach((S, k) => { const d = Math.hypot(S.x - T.leaving.x, S.y - T.leaving.y); if (d < bd) { bd = d; bi = k; } });
-    return { line: L2.id, d: P2.stopD[bi], dir: (!P2.loop && bi === P2.st.length - 1) ? -1 : 1, v: 0, state: 'dwell', at: bi, tgt: bi, dwT: 0, act: .2, cars: T.cars - pend(T) + (inc.get(T) || 0), pax: [], to: null };
+    return { line: L2.id, d: P2.stopD[bi], dir: !P2.loop && bi === 0 ? -1 : 1, v: 0, state: 'dwell', at: bi, tgt: bi, dwT: 0, act: .2, cars: T.cars - pend(T) + (inc.get(T) || 0), pax: [], to: null };
   });
   return { v: 1, map: G.m.id, relaxed: G.relaxed, pw: G.pw, ph: G.ph, t: G.t, day: G.day, speed: G.speed, lastSpeed: G.lastSpeed, score: G.score, nid: G.nid, linesOwned: G.linesOwned, inv,
     crossTotal: G.crossTotal, nextStation: G.nextStation, nextGap: G.nextGap, extraF: G.extraF, viewMax: G.viewMax, fullT: G.fullT, crowdT: G.crowdT, specialsPlaced: G.specialsPlaced, modal: G.modal,
     stations: G.stations.map(s => ({ id: s.id, x: s.x, y: s.y, shape: s.shape, wait: s.wait.map(p => p.dest), oc: s.oc, ix: s.ix, born: s.born, pt: s.pt })),
     lines: G.lines.filter(live).map(l => ({ id: l.id, ci: l.ci, st: l.st.map(x => x.id), loop: l.loop, flips: [...l.flips].map(([k, v]) => [k, +v]), keep: [...(l.keep || [])] })),
-    trains: G.trains.filter(t => live(t.line) && t.leaving !== 'stock').map(t => ({ line: t.line.id, d: t.d, dir: t.dir, v: t.v, state: t.state, at: t.at, tgt: t.tgt, dwT: t.dwT, act: t.act, cars: t.cars - pend(t) + (inc.get(t) || 0), pax: t.pax.map(p => p.dest), to: t.leaving && t.leaving.line ? { line: t.leaving.line.id, x: t.leaving.x, y: t.leaving.y } : null })).concat(arrived) };
+    trains: kept.map(t => ({ line: t.line.id, d: t.d, dir: t.dir, v: t.v, state: t.state, at: t.at, tgt: t.tgt, dwT: t.dwT, act: t.act, cars: t.cars + (inc.get(t) || 0), pax: t.pax.map(p => p.dest),
+      out: (t.carOut || []).map(to => target(to) ? keptIx.get(to) : -1), rev: !!t.rev, to: t.leaving && t.leaving.line ? { line: t.leaving.line.id, x: t.leaving.x, y: t.leaving.y } : null })).concat(arrived) };
 }
 // Missing fields (an older or damaged save) fall back to a new game's values; restore throws only on a save
 // too broken to rebuild, and resumeSave catches that.
@@ -1298,13 +1313,19 @@ function restore(d) {
   G.lines = d.lines.map(l => ({ id: l.id, ci: l.ci, st: l.st.map(i => byId.get(i)).filter(Boolean), loop: l.loop, flips: new Map((l.flips || []).map(f => Array.isArray(f) ? [f[0], +f[1]] : [f, 1])), keep: new Map(l.keep || []), shapeAt: new Map(), segs: [], hd: [], path: null, closing: false, sig: '' }))
     .filter(l => l.st.length >= (l.loop ? 3 : 2));
   G.trains = []; rebuildAll();
-  const lineById = new Map(G.lines.map(l => [l.id, l]));
+  const lineById = new Map(G.lines.map(l => [l.id, l])), made = [];
   for (const t of d.trains) {
-    const L = lineById.get(t.line); if (!L || !L.path) { G.inv.trains++; G.inv.cars += t.cars || 0; continue; }
+    const L = lineById.get(t.line); if (!L || !L.path) { made.push(null); G.inv.trains++; G.inv.cars += t.cars || 0; continue; }
     const n = L.path.st.length;
     G.trains.push({ id: G.nid++, line: L, d: clamp(t.d || 0, 0, L.path.total), dir: t.dir === -1 ? -1 : 1, v: t.v || 0, state: t.state || 'move', at: clamp(t.at || 0, 0, n - 1), tgt: clamp(t.tgt || 0, 0, n - 1), dwT: t.dwT || 0, act: t.act || 0, cars: t.cars || 0,
-      pax: (t.pax || []).map(x => ({ dest: x })), vis: { x: 0, y: 0 }, leaving: t.to && lineById.get(t.to.line) ? { line: lineById.get(t.to.line), x: t.to.x, y: t.to.y } : null });
+      pax: (t.pax || []).map(x => ({ dest: x })), vis: { x: 0, y: 0 }, rev: !!t.rev, leaving: t.to && lineById.get(t.to.line) ? { line: lineById.get(t.to.line), x: t.to.x, y: t.to.y } : null });
+    made.push(G.trains[G.trains.length - 1]);
   }
+  // carriages pulled off before the save: they uncouple at the train's next stop (-1: to stock)
+  d.trains.forEach((t, k) => {
+    const T = made[k]; if (!T || !Array.isArray(t.out) || !t.out.length) return;
+    T.carOut = t.out.slice(0, T.cars).map(i => made[i] && made[i] !== T ? made[i] : null);
+  });
   G.routesDirty = true; hudDirty = true; cam.ready = false;
   setSpeed(d.speed || 0);
   if (d.modal) { G.modal = d.modal; showWeek(); }
@@ -1437,6 +1458,7 @@ function offersFor(week) {
 function weekEnd() {
   G.inv.trains++;
   G.modal = { week: G.day / 7, choices: offersFor(G.day / 7) };
+  G.saveDue = true;   // saved with the choice open, whichever frame the 8-hour save fell in
   hudDirty = true; showWeek(); sfx('week');
 }
 const LABEL = { line: 'New line', carriage: 'Carriage', interchange: 'Interchange', cross: '' };
@@ -2129,7 +2151,7 @@ function drawTrain(T) {
     ctx.save(); ctx.translate(x, y); ctx.rotate(headingAt(P, d));
     ctx.beginPath(); ctx.roundRect(-TLEN / 2, -TWID / 2, TLEN, TWID, 3.2);
     ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
-    const pax = T.pax.slice(c * CAR, c * CAR + CAR);
+    const k = T.rev ? T.cars - c : c, pax = T.pax.slice(k * CAR, k * CAR + CAR);
     pax.forEach((p, i) => { shapePath(ctx, p.dest, -7.4 + (i % 3) * 7.4, -3.2 + Math.floor(i / 3) * 6.4, 2.3); ctx.fillStyle = pin; ctx.fill(); });
     ctx.restore();
   }
