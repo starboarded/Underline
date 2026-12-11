@@ -7,11 +7,12 @@
 -- scores        one row per player, game and level, holding that player's best.
 -- leaderboard   scores with usernames, rank and player count, per game and level.
 -- player_stats  time played and riders delivered per player and game, and when they last played.
+-- guest_stats   the same, added together for everyone playing while signed out ("General users").
 -- admins        accounts that may see everyone's stats.
 --
 -- Anyone can read usernames and scores. Signed-in people can only write their own rows.
 -- A score only ever goes up: a lower score sent later changes nothing.
--- Stats only grow, through add_play(), and only their owner and admins can read them.
+-- Stats only grow, through add_play() and add_guest_play(), and only their owner and admins can read them.
 
 create table if not exists public.players (
   id uuid primary key references auth.users (id) on delete cascade,
@@ -173,20 +174,72 @@ begin
         last_played = now();
 end $$;
 
+-- General users: everyone's play while signed out, one row per game. Anyone can add to it, so besides the
+-- per-call limits it fills from an allowance that refills at 100 seconds of play per second (100 people
+-- playing at once) and holds up to a week of play; a call the allowance can't cover is turned away and the
+-- game keeps that play and sends it again later. Riders draw on it too, 30 to a second.
+create table if not exists public.guest_stats (
+  game text primary key,
+  seconds bigint not null default 0,
+  riders bigint not null default 0,
+  last_played timestamptz,
+  allowance double precision not null default 604800,
+  allowance_at timestamptz not null default now(),
+  constraint guest_game_format check (game ~ '^[a-z0-9-]{1,32}$'),
+  constraint guest_not_negative check (seconds >= 0 and riders >= 0)
+);
+
+create or replace function public.add_guest_play(p_game text, p_seconds integer, p_riders integer) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  cost double precision;
+  left_now double precision;
+begin
+  if p_game is distinct from 'underline' then
+    raise exception 'unknown game: %', p_game;
+  end if;
+  if p_seconds is null or p_riders is null or p_seconds < 0 or p_seconds > 86400
+     or p_riders < 0 or p_riders > 30 * p_seconds + 50 then
+    raise exception 'implausible play: % seconds, % riders', p_seconds, p_riders;
+  end if;
+  cost := greatest(p_seconds, ceil(p_riders / 30.0));
+  insert into public.guest_stats (game) values (p_game) on conflict do nothing;
+  select least(604800, g.allowance + 100 * extract(epoch from now() - g.allowance_at)) into left_now
+    from public.guest_stats g where g.game = p_game for update;
+  if cost > left_now then
+    raise exception 'too much signed-out play at once; try again later';
+  end if;
+  update public.guest_stats
+    set seconds = seconds + p_seconds,
+        riders = riders + p_riders,
+        last_played = now(),
+        allowance = left_now - cost,
+        allowance_at = now()
+    where game = p_game;
+end $$;
+
 alter table public.player_stats enable row level security;
+alter table public.guest_stats enable row level security;
 alter table public.admins enable row level security;
 
 drop policy if exists "Own stats, or all for admins" on public.player_stats;
 create policy "Own stats, or all for admins" on public.player_stats
   for select to authenticated using (player_id = (select auth.uid()) or (select public.is_admin()));
+drop policy if exists "General users, for admins" on public.guest_stats;
+create policy "General users, for admins" on public.guest_stats
+  for select to authenticated using ((select public.is_admin()));
 drop policy if exists "See whether you are an admin" on public.admins;
 create policy "See whether you are an admin" on public.admins
   for select to authenticated using (player_id = (select auth.uid()));
 
-revoke all on public.player_stats, public.admins from anon, authenticated;
+revoke all on public.player_stats, public.guest_stats, public.admins from anon, authenticated;
 grant select on public.player_stats, public.admins to authenticated;
+grant select (game, seconds, riders, last_played) on public.guest_stats to authenticated;
 revoke all on function public.add_play(text, integer, integer) from public, anon;
 grant execute on function public.add_play(text, integer, integer) to authenticated;
+-- Only signed-out visitors add to General users; signed-in play goes to the account with add_play().
+revoke all on function public.add_guest_play(text, integer, integer) from public, authenticated;
+grant execute on function public.add_guest_play(text, integer, integer) to anon;
 revoke all on function public.is_admin() from public, anon;
 grant execute on function public.is_admin() to authenticated;
 

@@ -62,6 +62,8 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .olset .small{margin-top:6px}
 .oladm .stats{margin-bottom:14px}
 .lb td.ago{white-space:nowrap}
+.lb tr.gen td{background:rgba(26,31,41,.045);border-bottom:1.5px solid var(--edge)}
+.lb tr.gen td:first-child{font-style:italic}
 .linkbtn{border:0;background:none;padding:0;font:inherit;font-weight:600;color:var(--blue);text-decoration:underline;cursor:pointer}
 .olcities button:focus-visible,.linkbtn:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 </style>`);
@@ -199,7 +201,7 @@ async function onSession(session) {
   state = uid ? 'in' : 'out';
   if (last && !uid) last.status = 'out';
   refresh();
-  if (!uid) return;
+  if (!uid) { flushStats(); return; }
   const { data, error } = await sb.from('players').select('id,username').eq('id', uid).maybeSingle();
   if (seq !== sessionSeq) return;
   if (error) { note = OFFLINE; refresh(); return; }
@@ -223,28 +225,33 @@ async function checkAdmin(seq) {
   if (admin) { bar(); renderSettings(true); }
 }
 
-// Lifetime stats. The game adds time played and riders delivered to underline.statsOut; this sends
-// them to the signed-in account (in pieces add_play accepts) and takes off only what was recorded.
+// Lifetime stats. The game adds time played and riders delivered to underline.statsOut. Signed in, this
+// sends them to the account (add_play); signed out, to General users, everyone's signed-out play added
+// together (add_guest_play). It sends them in pieces the database accepts and takes off only what was
+// recorded. Signed in without a username yet, they wait for the username.
 let flushing = null;
+const statsTo = () => (state === 'out' && !user ? 'guest' : user && me ? user.id : null);
 function flushStats() {
-  if (!sb || !user || !me) return Promise.resolve();
+  if (!sb || !statsTo()) return Promise.resolve();
   if (!flushing) flushing = (async () => {
     window.UL?.saveStats?.();
-    const uid = user.id;
-    for (let i = 0; i < 50; i++) {
+    const to = statsTo();
+    for (let i = 0; i < 50 && to && statsTo() === to; i++) {
       const t = ls.get('statsOut') || {};
       const sec = Math.max(0, Math.min(86400, Math.floor(t.sec || 0)));
       const rid = Math.max(0, Math.min(30 * sec + 50, Math.floor(t.riders || 0)));
       if (!sec && !rid) break;
-      const { error } = await sb.rpc('add_play', { p_game: GAME, p_seconds: sec, p_riders: rid });
-      if (error || !user || user.id !== uid) break;
-      const n = ls.get('statsOut') || { sec: 0, riders: 0 };
+      const { error } = await sb.rpc(to === 'guest' ? 'add_guest_play' : 'add_play', { p_game: GAME, p_seconds: sec, p_riders: rid });
+      if (error) break;
+      const n = ls.get('statsOut') || { sec: 0, riders: 0 };     // recorded, even if the account changed meanwhile
       n.sec = (n.sec || 0) - sec; n.riders = (n.riders || 0) - rid;
       ls.set('statsOut', n);
     }
   })().finally(() => { flushing = null; });
   return flushing;
 }
+// Before signing in or out, play so far goes where it was played, without holding the page up for long.
+const flushFirst = () => Promise.race([flushStats(), new Promise(r => setTimeout(r, 2000))]);
 const pendingStats = () => { const t = ls.get('statsOut') || {}; return { sec: Math.max(0, t.sec || 0), riders: Math.max(0, t.riders || 0) }; };
 setInterval(flushStats, 60000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushStats(); });
@@ -354,18 +361,27 @@ async function openAdmin() {
     <div class="row"><button class="btn pri" data-ol="close">Close</button></div>`);
   const seq = ++boardSeq;
   await flushStats();
-  const { data, error } = await sb.from('players').select('id,username,created_at,player_stats(game,seconds,riders,last_played)').eq('player_stats.game', GAME);
+  const [{ data, error }, guest] = await Promise.all([
+    sb.from('players').select('id,username,created_at,player_stats(game,seconds,riders,last_played)').eq('player_stats.game', GAME),
+    sb.from('guest_stats').select('seconds,riders,last_played').eq('game', GAME).maybeSingle()]);
   const box = document.getElementById('olAdm');
   if (seq !== boardSeq || dialog !== 'admin' || !box) return;
   if (error) { box.innerHTML = `<p class="olmsg">Couldn't load the players. <button class="linkbtn" data-ol="admin">Try again</button></p>`; return; }
   const rows = data.map(p => { const st = (p.player_stats || [])[0] || {}; return { id: p.id, name: p.username, joined: p.created_at, sec: +st.seconds || 0, riders: +st.riders || 0, last: st.last_played || null }; });
   rows.sort((a, b) => (b.last ? Date.parse(b.last) : 0) - (a.last ? Date.parse(a.last) : 0) || Date.parse(b.joined) - Date.parse(a.joined));
-  const sum = k => rows.reduce((t, r) => t + r[k], 0), n = v => Math.floor(v).toLocaleString(), uid = user && user.id;
+  // General users: everyone's play while signed out, added together, always the first row.
+  const gen = guest.error ? null : { gen: true, name: 'General users', sec: +(guest.data && guest.data.seconds) || 0, riders: +(guest.data && guest.data.riders) || 0, last: (guest.data && guest.data.last_played) || null };
+  if (guest.error) console.warn('Underline: General users unavailable (' + (guest.error.code || '') + ' ' + guest.error.message + '). If the database is missing guest_stats, run supabase/schema.sql again.');
+  const noTable = guest.error && /^(PGRST205|42P01|42501)$/.test(guest.error.code || '');   // schema.sql not run again yet
+  const all = gen ? [gen, ...rows] : rows;
+  const sum = k => all.reduce((t, r) => t + r[k], 0), n = v => Math.floor(v).toLocaleString(), uid = user && user.id;
+  const lastCell = r => `<td class="ago"${r.last ? ` title="${esc(fullDate(r.last))}"` : ''}>${r.last ? esc(ago(r.last)) : 'Not yet'}</td>`;
   box.innerHTML = `<div class="stats"><div><b>${n(sum('sec') / 60)}</b><span>minutes played</span></div><div><b>${n(sum('riders'))}</b><span>riders delivered</span></div><div><b>${n(rows.length)}</b><span>player${rows.length === 1 ? '' : 's'}</span></div></div>
     <div class="oltable"><table class="lb"><thead><tr><th scope="col">Player</th><th scope="col">Last played</th><th scope="col" class="r">Minutes</th><th scope="col" class="r">Riders</th><th scope="col">Joined</th></tr></thead><tbody>
-    ${rows.map(r => `<tr${r.id === uid ? ' class="me"' : ''}><td>${esc(r.name)}</td><td class="ago"${r.last ? ` title="${esc(fullDate(r.last))}"` : ''}>${r.last ? esc(ago(r.last)) : 'Not yet'}</td><td class="r n">${n(r.sec / 60)}</td><td class="r n">${n(r.riders)}</td><td class="ago" title="${esc(fullDate(r.joined))}">${esc(ago(r.joined))}</td></tr>`).join('')}
+    ${all.map(r => r.gen ? `<tr class="gen"><td title="Everyone playing while signed out, added together">General users</td>${lastCell(r)}<td class="r n">${n(r.sec / 60)}</td><td class="r n">${n(r.riders)}</td><td>–</td></tr>`
+      : `<tr${r.id === uid ? ' class="me"' : ''}><td>${esc(r.name)}</td>${lastCell(r)}<td class="r n">${n(r.sec / 60)}</td><td class="r n">${n(r.riders)}</td><td class="ago" title="${esc(fullDate(r.joined))}">${esc(ago(r.joined))}</td></tr>`).join('')}
     </tbody></table></div>
-    <p class="olmsg">Players are everyone who has picked a username. Time and riders count signed-in play, plus play on that browser before signing in, from December 2026 on.</p>`;
+    <p class="olmsg">General users adds together everyone's play while signed out. Players are everyone who has picked a username, with their signed-in play. Counted from December 2026 on.${gen ? '' : noTable ? ' Signed-out play will show here once supabase/schema.sql has been run again.' : " Couldn't load General users this time."}</p>`;
 }
 
 let saving = false;
@@ -395,12 +411,14 @@ async function saveName(name, errId) {
 }
 
 async function signIn() {
+  await flushFirst();
   const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
   if (error) { note = "Couldn't start sign-in. Check your connection and try again."; refresh(); }
 }
 
 async function signOut() {
   hide();
+  await flushFirst();
   const { error } = await sb.auth.signOut({ scope: 'local' });
   if (error) { note = "Couldn't sign out. Try again."; refresh(); }
 }

@@ -33,7 +33,7 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 | `maps.js` | City water maps. |
 | `online.js` | Google sign-in, usernames, leaderboards, synced stats and the admin screen (hosted site only). |
 | `vendor/supabase.js` | supabase-js 2.120.0 browser build (MIT, see `vendor/supabase-js.LICENSE`). |
-| `supabase/schema.sql` | The games database: players, scores, leaderboard view, stats, admins and access rules. |
+| `supabase/schema.sql` | The games database: players, scores, leaderboard view, stats (per player and General users), admins and access rules. |
 | `favicon.svg`, `favicon-32.png`, `apple-touch-icon.png` | Tab and home-screen icons. |
 | `google8b61c00b9c3df50d.html` | Proves to Google Search Console that this site is yours; leave it in place. |
 | `dist/underline.html` | Single-file build for offline play, without sign-in (not linked from the site). |
@@ -67,10 +67,11 @@ A game is ranked by its score when the station overflowed; riders carried after 
 
 ## Lifetime stats and admins
 
-The game counts minutes played (while a game is open and someone has touched the mouse or keyboard recently) and riders delivered, and keeps the totals in the browser. Signed in, it also sends them to the account about once a minute through `add_play()`, so Settings shows the account's totals across browsers. Play on a browser before signing in counts toward the next account that signs in there.
+The game counts minutes played (while a game is open and someone has touched the mouse or keyboard recently) and riders delivered, and keeps the totals in the browser. It also sends them to the database about once a minute: signed in, to the account through `add_play()`, so Settings shows the account's totals across browsers; signed out, to General users through `add_guest_play()`, one total for everyone playing signed out. Play counts where it was played: signing in or out sends what's waiting first.
 
 - `player_stats`: seconds, riders and last played per player and game. Only `add_play()` can change it, a day of play and a believable number of riders at a time. Players can read their own row.
-- `admins`: accounts that may read everyone's stats. An admin sees "Players and game totals" in Settings: total minutes, riders and players, and every player's last game.
+- `guest_stats`: General users, the seconds, riders and last played of everyone's signed-out play added together. Anyone can add to it through `add_guest_play()`, within the same per-call limits and an allowance that refills at 100 seconds of play per second and holds a week; play it turns away waits in the browser and is sent again later. Only admins can read it.
+- `admins`: accounts that may read everyone's stats. An admin sees "Players and game totals" in Settings: total minutes, riders and players, General users first, then every player's last game.
 
 To add an admin, put their username in the `insert into public.admins` line at the end of `schema.sql` and run the whole file again; they must have picked that username first.
 
