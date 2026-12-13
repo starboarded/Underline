@@ -879,15 +879,41 @@ function closeLine(L) {
 function removeLine(L) { const i = G.lines.indexOf(L); if (i >= 0) G.lines.splice(i, 1); hudDirty = true; G.routesDirty = true; }
 
 // ---------- trains ----------
-// A train waiting at a stop faces as if it had just come in, so at the first stop of a line its carriages
-// trail back along the line rather than off its end; leaving, it turns round like any other (depart).
+// Which way a train set down on a line at distance d first heads (+1 or -1 along the path): towards the stop on
+// the line closest to overflowing, if any is overcrowded; otherwise towards the nearest stop, along the line,
+// with riders waiting (the busier one if two are as near); null if no stop has anyone. It only picks the heading:
+// from there the train calls at the stops on its way and turns at the ends like any other. The stop it stands
+// at, if any, is left out, since it boards there first whichever way it faces.
+function startDir(P, d) {
+  const n = P.st.length; let best = null;
+  for (let k = 0; k < n; k++) {
+    const S = P.st[k], oc = S.oc > 0 ? S.oc : 0, w = S.wait.length;
+    if (!oc && !w) continue;
+    for (const dir of [1, -1]) {
+      let gap = (P.stopD[k] - d) * dir;
+      if (P.loop) gap = ((gap % P.total) + P.total) % P.total;
+      if (gap <= .01 || (P.loop && gap >= P.total - .01)) continue;
+      if (!best || oc > best.oc || (oc === best.oc && (gap < best.gap - .01 || (gap < best.gap + .01 && w > best.w)))) best = { oc, gap, w, dir };
+    }
+  }
+  return best && best.dir;
+}
+// A train waiting at a stop faces the way startDir sends it, as if it had just come in from the other side. At
+// either end of a line it faces off the end (at the first stop its carriages trail back along the line rather
+// than off its end), and leaving, it turns round like any other (depart).
+function dwellDir(P, i) {
+  const n = P.st.length;
+  if (!P.loop && i === 0) return -1;
+  if (!P.loop && i === n - 1) return 1;
+  return startDir(P, P.stopD[i]) || 1;
+}
 function mkTrain(L, i) {
   const P = L.path;
-  return { id: G.nid++, line: L, d: P.stopD[i], dir: !P.loop && i === 0 ? -1 : 1, v: 0, state: 'dwell', at: i, tgt: i, dwT: 0, act: .2, cars: 0, pax: [], vis: { x: 0, y: 0 }, leaving: null };
+  return { id: G.nid++, line: L, d: P.stopD[i], dir: dwellDir(P, i), v: 0, state: 'dwell', at: i, tgt: i, dwT: 0, act: .2, cars: 0, pax: [], vis: { x: 0, y: 0 }, leaving: null };
 }
 function addTrainAt(L, p) {
-  const pr = project(L.path, p);
-  const T = { id: G.nid++, line: L, d: pr.d, dir: 1, v: 0, state: 'move', at: 0, tgt: 0, dwT: 0, act: 0, cars: 0, pax: [], vis: { x: 0, y: 0 }, leaving: null };
+  const P = L.path, pr = project(P, p);
+  const T = { id: G.nid++, line: L, d: pr.d, dir: startDir(P, pr.d) || 1, v: 0, state: 'move', at: 0, tgt: 0, dwT: 0, act: 0, cars: 0, pax: [], vis: { x: 0, y: 0 }, leaving: null };
   assignNext(T); G.trains.push(T); hudDirty = true; return T;
 }
 const cap = T => CAR * (1 + T.cars);
@@ -1290,7 +1316,7 @@ function snapshot() {
   const arrived = G.trains.filter(promised).map(T => {
     const L2 = T.leaving.line, P2 = L2.path; let bi = 0, bd = 1e9;
     P2.st.forEach((S, k) => { const d = Math.hypot(S.x - T.leaving.x, S.y - T.leaving.y); if (d < bd) { bd = d; bi = k; } });
-    return { line: L2.id, d: P2.stopD[bi], dir: !P2.loop && bi === 0 ? -1 : 1, v: 0, state: 'dwell', at: bi, tgt: bi, dwT: 0, act: .2, cars: T.cars - pend(T) + (inc.get(T) || 0), pax: [], to: null };
+    return { line: L2.id, d: P2.stopD[bi], dir: dwellDir(P2, bi), v: 0, state: 'dwell', at: bi, tgt: bi, dwT: 0, act: .2, cars: T.cars - pend(T) + (inc.get(T) || 0), pax: [], to: null };
   });
   return { v: 1, map: G.m.id, relaxed: G.relaxed, pw: G.pw, ph: G.ph, t: G.t, day: G.day, speed: G.speed, lastSpeed: G.lastSpeed, score: G.score, nid: G.nid, linesOwned: G.linesOwned, inv,
     crossTotal: G.crossTotal, nextStation: G.nextStation, nextGap: G.nextGap, extraF: G.extraF, viewMax: G.viewMax, fullT: G.fullT, crowdT: G.crowdT, specialsPlaced: G.specialsPlaced, modal: G.modal,
@@ -2273,7 +2299,7 @@ window.addEventListener('pagehide', autosave);
 document.addEventListener('freeze', autosave);   // Chrome freezing a background tab, which may then be discarded
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
 window.UL = { menu() { if (!G) buildMenu(); }, get playing() { return !!G; }, saveStats, lifetime };
-window.__ul = { RULES, PACE, UNLOCK, get G() { return G; }, start: startCity, snapshot, restore, resumeSave, get saving() { return { superseded, staleOpen, editDue, seen: saveSeen === undefined ? 'unset' : saveSeen === null ? 'empty' : 'set' }; }, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned = Math.min(MAX_LINES, G.linesOwned + 1); else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, updCam, viewF, teeParts, ghostSegs, addTrainAt, mkTrain, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, boardOK, nextOf, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
+window.__ul = { RULES, PACE, UNLOCK, get G() { return G; }, start: startCity, snapshot, restore, resumeSave, get saving() { return { superseded, staleOpen, editDue, seen: saveSeen === undefined ? 'unset' : saveSeen === null ? 'empty' : 'set' }; }, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned = Math.min(MAX_LINES, G.linesOwned + 1); else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, updCam, viewF, teeParts, ghostSegs, addTrainAt, mkTrain, startDir, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, boardOK, nextOf, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
 })();
 
 </script>
