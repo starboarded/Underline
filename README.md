@@ -21,6 +21,7 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 - A link between two stations uses one bridge or tunnel however many times it crosses water.
 - A train dragged onto a line (from stock, or from another line) sets off towards a station on that line that is overcrowded, the one nearest to overflowing if there are several. If none is, it heads for the nearest station along the line with riders waiting. After that it runs as usual: it calls at every station on its way and turns round at the ends.
 - A carriage dropped on a train joins it. Dropped elsewhere on a line, it joins that line's train nearest the drop point, and that train is outlined while the carriage is being dragged.
+- A train or carriage held over a line lies along that line and turns a faded tint of the line it would join, so you can see where it will go before letting go.
 - Lines that share a stretch run side by side in lanes. Each lane bends in to every station its line stops at, so trains always pass under the stations they serve, and a line is unbroken where it changes lanes at a stop.
 - While paused, clicking a line's colour tag at the bottom of the screen removes that line, the same as shortening it to one stop: its trains finish their trips first.
 - A game ends when a station stays overcrowded too long. The player can then view the whole network frozen as it stood (View map, for a screenshot or a closer look) or continue the same network in relaxed mode, where there is no overcrowding; riders carried after that don't go on a leaderboard or count toward unlocking cities.
@@ -44,6 +45,8 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 | `tools/build_single.py` | Rebuilds `dist/underline.html` from the files above. |
 | `tools/difficulty.js` | Plays every city with a bot many times and reports scores, days survived and how often it unlocks the next city. After changing `RULES` (including a city's weekly `offers`) or `PACE` in `game.js`, run it with `--search` first to find strong strategies for the new rules. |
 | `tools/bot-strategies.json` | The strongest bot strategy found for each city, which `tools/difficulty.js` plays. |
+| `changes.md` | Every fix and feature in the order it was made, with totals at the top. |
+| `CLAUDE.md` | Working notes for Claude Code sessions on this repository. |
 
 After changing `index.html`, `game.js`, `maps.js` or `online.js`, run:
 

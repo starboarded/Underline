@@ -184,7 +184,7 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
       <li><b>Flip a bend</b>Grab a link and let go without adding or dropping a stop: the bend moves to the other end, and the links next to it adjust if they must.</li>
       <li><b>Bends and rivers</b>Lines turn at most 90° at a stop. Where a line has to double back, it turns 90° at the stop and its links bend in 45° steps to finish the turn. A link over water is drawn dotted and uses one tunnel or bridge, however many times it crosses; lines take a dry route whenever there is one. A line drawn hollow is passing a station it doesn't stop at.</li>
       <li><b>Loops</b>Drag an end onto the line's first stop to close a loop. To open it, pull the loop's T toward the side that should come loose.</li>
-      <li><b>Trains and upgrades</b>Trains stop only where riders get on or off, and at the ends of a line; elsewhere they run straight through. A train dropped on a line sets off toward an overcrowded station on it, or else the nearest one with riders waiting. Drag trains between lines, or off the network to put them away. Drag carriages onto trains and interchanges onto stations; a carriage dropped on a line joins that line's nearest train, outlined while you drag. Grab a carriage behind a train to move it to another train, or drop it off the network to put it away; it uncouples at the next stop.</li>
+      <li><b>Trains and upgrades</b>Trains stop only where riders get on or off, and at the ends of a line; elsewhere they run straight through. A train dropped on a line sets off toward an overcrowded station on it, or else the nearest one with riders waiting. Drag trains between lines, or off the network to put them away. Drag carriages onto trains and interchanges onto stations; a carriage dropped on a line joins that line's nearest train, outlined while you drag. Held over a line, a train or carriage lies along it in a faded tint of the line it would join. Grab a carriage behind a train to move it to another train, or drop it off the network to put it away; it uncouples at the next stop.</li>
       <li><b>Weeks</b>Every Monday brings a new train and a choice of two upgrades. Each city offers the same upgrades in the same weeks every game: new lines and crossings early, carriages and interchanges later, and up to 7 lines. A station left overcrowded too long ends the game. Space pauses.</li>
       <li><b>A complete city</b>Once a city has 43 stations, no more appear, but riders keep coming 15% faster every week.</li>
       <li><b>Busier cities</b>Riders gather three times as fast at a station no line stops at. In the cities you unlock, crowds turn up all at once, a station fails faster the more it overflows, and the city gets busier every week.</li>
@@ -250,6 +250,8 @@ const PALETTES = {
 };
 let COLORS = PALETTES.london;
 // Riders drawn on a train: white on dark inks, ink on pale ones.
+// c (#rrggbb) mixed toward white by k
+const fade = (c, k) => { const n = parseInt(c.slice(1), 16), m = v => Math.round(v + (255 - v) * k); return `rgb(${m(n >> 16)},${m(n >> 8 & 255)},${m(n & 255)})`; };
 const paxInk = c => { const n = parseInt(c.slice(1), 16), l = .299 * (n >> 16) + .587 * (n >> 8 & 255) + .114 * (n & 255); return l > 165 ? '#1A1F29' : '#fff'; };
 const MAX_LINES = 7;
 const ST_R = 11, IX_PAD = 6.5, LW = 7, GAP = LW + 1.8, HANDLE = 24, TLEN = 25, TWID = 14;
@@ -2290,14 +2292,25 @@ function drawDragOver() {
       ctx.restore();
     }
   }
-  if (d.kind === 'train' || (d.kind === 'car' && Math.hypot(x - d.start.x, y - d.start.y) >= px(8))) {
-    ctx.save(); ctx.translate(x, y); ctx.globalAlpha = .9;
-    ctx.beginPath(); ctx.roundRect(-TLEN / 2, -TWID / 2, TLEN, TWID, 3.2); ctx.fillStyle = COLORS[d.T.line.ci]; ctx.fill(); ctx.strokeStyle = CASE; ctx.lineWidth = 1.4; ctx.stroke();
+  // A train or carriage held over a line lies along it, in a faded tint of the line it would join: for a train the
+  // line under the pointer (as dropping it uses), for a carriage the line of the train it would join (carTarget).
+  let onto = null;
+  if (d.kind === 'train' || (d.kind === 'item' && d.what === 'train' && G.inv.trains > 0)) { const sg = segAt(d.p); if (sg) onto = sg.L; }
+  else if (to) onto = to.line;
+  const lie = onto && onto.path ? headingAt(onto.path, project(onto.path, d.p).d) : 0;
+  const car = (fill, stroke, w) => {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(lie); ctx.globalAlpha = .9;
+    ctx.beginPath(); ctx.roundRect(-TLEN / 2, -TWID / 2, TLEN, TWID, 3.2); ctx.fillStyle = fill; ctx.fill();
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = w; ctx.stroke(); }
     ctx.restore(); ctx.globalAlpha = 1;
-  } else if (d.kind === 'item') {
+  };
+  const held = d.kind === 'train' || (d.kind === 'car' && Math.hypot(x - d.start.x, y - d.start.y) >= px(8)) || (d.kind === 'item' && d.what !== 'ix');
+  if (held && onto) car(fade(COLORS[onto.ci], .45), COLORS[onto.ci], 2);
+  else if (d.kind === 'train' || (d.kind === 'car' && held)) car(COLORS[d.T.line.ci], CASE, 1.4);
+  else if (d.kind === 'item' && d.what !== 'ix') car(d.what === 'train' ? INK : 'rgba(26,31,41,.55)');
+  else if (d.kind === 'item') {
     ctx.save(); ctx.translate(x, y); ctx.globalAlpha = .9;
-    if (d.what === 'ix') { ctx.beginPath(); ctx.arc(0, 0, ST_R + IX_PAD, 0, 7); ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke(); }
-    else { ctx.beginPath(); ctx.roundRect(-TLEN / 2, -TWID / 2, TLEN, TWID, 3.2); ctx.fillStyle = d.what === 'train' ? INK : 'rgba(26,31,41,.55)'; ctx.fill(); }
+    ctx.beginPath(); ctx.arc(0, 0, ST_R + IX_PAD, 0, 7); ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke();
     ctx.restore(); ctx.globalAlpha = 1;
   }
 }

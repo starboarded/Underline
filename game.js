@@ -23,6 +23,8 @@ const PALETTES = {
 };
 let COLORS = PALETTES.london;
 // Riders drawn on a train: white on dark inks, ink on pale ones.
+// c (#rrggbb) mixed toward white by k
+const fade = (c, k) => { const n = parseInt(c.slice(1), 16), m = v => Math.round(v + (255 - v) * k); return `rgb(${m(n >> 16)},${m(n >> 8 & 255)},${m(n & 255)})`; };
 const paxInk = c => { const n = parseInt(c.slice(1), 16), l = .299 * (n >> 16) + .587 * (n >> 8 & 255) + .114 * (n & 255); return l > 165 ? '#1A1F29' : '#fff'; };
 const MAX_LINES = 7;
 const ST_R = 11, IX_PAD = 6.5, LW = 7, GAP = LW + 1.8, HANDLE = 24, TLEN = 25, TWID = 14;
@@ -2063,14 +2065,25 @@ function drawDragOver() {
       ctx.restore();
     }
   }
-  if (d.kind === 'train' || (d.kind === 'car' && Math.hypot(x - d.start.x, y - d.start.y) >= px(8))) {
-    ctx.save(); ctx.translate(x, y); ctx.globalAlpha = .9;
-    ctx.beginPath(); ctx.roundRect(-TLEN / 2, -TWID / 2, TLEN, TWID, 3.2); ctx.fillStyle = COLORS[d.T.line.ci]; ctx.fill(); ctx.strokeStyle = CASE; ctx.lineWidth = 1.4; ctx.stroke();
+  // A train or carriage held over a line lies along it, in a faded tint of the line it would join: for a train the
+  // line under the pointer (as dropping it uses), for a carriage the line of the train it would join (carTarget).
+  let onto = null;
+  if (d.kind === 'train' || (d.kind === 'item' && d.what === 'train' && G.inv.trains > 0)) { const sg = segAt(d.p); if (sg) onto = sg.L; }
+  else if (to) onto = to.line;
+  const lie = onto && onto.path ? headingAt(onto.path, project(onto.path, d.p).d) : 0;
+  const car = (fill, stroke, w) => {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(lie); ctx.globalAlpha = .9;
+    ctx.beginPath(); ctx.roundRect(-TLEN / 2, -TWID / 2, TLEN, TWID, 3.2); ctx.fillStyle = fill; ctx.fill();
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = w; ctx.stroke(); }
     ctx.restore(); ctx.globalAlpha = 1;
-  } else if (d.kind === 'item') {
+  };
+  const held = d.kind === 'train' || (d.kind === 'car' && Math.hypot(x - d.start.x, y - d.start.y) >= px(8)) || (d.kind === 'item' && d.what !== 'ix');
+  if (held && onto) car(fade(COLORS[onto.ci], .45), COLORS[onto.ci], 2);
+  else if (d.kind === 'train' || (d.kind === 'car' && held)) car(COLORS[d.T.line.ci], CASE, 1.4);
+  else if (d.kind === 'item' && d.what !== 'ix') car(d.what === 'train' ? INK : 'rgba(26,31,41,.55)');
+  else if (d.kind === 'item') {
     ctx.save(); ctx.translate(x, y); ctx.globalAlpha = .9;
-    if (d.what === 'ix') { ctx.beginPath(); ctx.arc(0, 0, ST_R + IX_PAD, 0, 7); ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke(); }
-    else { ctx.beginPath(); ctx.roundRect(-TLEN / 2, -TWID / 2, TLEN, TWID, 3.2); ctx.fillStyle = d.what === 'train' ? INK : 'rgba(26,31,41,.55)'; ctx.fill(); }
+    ctx.beginPath(); ctx.arc(0, 0, ST_R + IX_PAD, 0, 7); ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke();
     ctx.restore(); ctx.globalAlpha = 1;
   }
 }

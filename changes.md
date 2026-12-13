@@ -1,0 +1,71 @@
+# Changes
+
+- Total changes: 61
+- Features: 30
+- Fixes: 31
+
+Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
+
+| # | Date | Type | Change |
+| --- | --- | --- | --- |
+| 1 | 2026-12-06 | Feature | The game: draw lines between stations on real city coastlines and rivers; trains carry riders to stations of their shape; a new train and an upgrade choice every week; the game ends when a station stays overcrowded too long. Hosted on GitHub Pages, with a single-file offline build. |
+| 2 | 2026-12-06 | Feature | Google sign-in, usernames and a leaderboard for each city (best standard-mode scores, ranks on the city cards and on the results card). |
+| 3 | 2026-12-07 | Feature | Sign-in and leaderboards switched on for the hosted site, connected to the games database. |
+| 4 | 2026-12-07 | Fix | Trains turn smoothly round bends instead of snapping to each short piece of track. |
+| 5 | 2026-12-07 | Fix | Lines are routed so they don't run on top of other lines between different stops; flipping a link's bend by hand still wins. |
+| 6 | 2026-12-07 | Fix | Line-end Ts turn to a free direction at shared stops and never overlap. |
+| 7 | 2026-12-07 | Feature | "Choose city" renamed "Main menu". |
+| 8 | 2026-12-07 | Feature | Settings screen: username, lifetime minutes played and riders delivered, and the controls. The controls list and the download link moved off the main menu. |
+| 9 | 2026-12-07 | Feature | Lifetime stats saved to the player's account, and an admin screen listing every player with game totals. |
+| 10 | 2026-12-07 | Feature | Favicon for the site and the offline file. |
+| 11 | 2026-12-07 | Feature | Cities unlock in tiers by score (London, Paris and Budapest open from the start), with a toast and a line on the results card; cities already played stay open. |
+| 12 | 2026-12-07 | Feature | Later tiers are harder: busier, with special stations sooner and quicker overflow. |
+| 13 | 2026-12-07 | Feature | Locked city tiles say what opens them, and "Coming soon" tiles show more cities on the way. |
+| 14 | 2026-12-07 | Feature | The saved-game tile has Resume and Restart buttons. |
+| 15 | 2026-12-07 | Fix | An idle game ends in week 1: riders gather three times as fast at a station no line stops at. |
+| 16 | 2026-12-07 | Feature | Later cities get crowds (several riders at once), get busier every week from week 4, and a station overflows faster the further over capacity it is. |
+| 17 | 2026-12-07 | Feature | Difficulty bot (tools/difficulty.js) that plays every city to measure how hard it is. |
+| 18 | 2026-12-07 | Fix | Unlock scores lowered: Hong Kong and New York open at 450 (was 600), Sydney at 450 (was 800). |
+| 19 | 2026-12-07 | Fix | Hong Kong opens Sydney at 600. |
+| 20 | 2026-12-07 | Feature | Admin button in the top bar for admins; a failed admin check is explained in the browser console. |
+| 21 | 2026-12-07 | Feature | Auto-zooming view: it starts close in on the first stations and widens as new stations come due. Pinch and ctrl+wheel zoom are off during a game; short landscape screens get a compact HUD. |
+| 22 | 2026-12-07 | Fix | Every line-end T points along one of the eight 45° directions and turns to keep clear of lines, other Ts and stations. |
+| 23 | 2026-12-07 | Fix | A deleted line stays faded only where its trains still have to drive, instead of leaving its last whole link on the map. |
+| 24 | 2026-12-07 | Fix | A train moved by an edit settles onto its route even while the game is paused. |
+| 25 | 2026-12-07 | Feature | Autosave every 8 in-game hours and whenever the game is paused (was every 10 real seconds). |
+| 26 | 2026-12-07 | Fix | A new version of the game loads with the page, instead of up to ten minutes later from the browser's cache. |
+| 27 | 2026-12-07 | Fix | The help text for removing a line matches how deleted lines now fade. |
+| 28 | 2026-12-07 | Feature | Google site verification file, for Google sign-in. |
+| 29 | 2026-12-07 | Feature | Every game starts in standard mode; after a loss you can continue the same network in relaxed mode (no overcrowding, not ranked). The mode picker is gone. |
+| 30 | 2026-12-07 | Feature | One "Coming soon" tile instead of two. |
+| 31 | 2026-12-09 | Feature | Weekly upgrades come from a fixed list for each city, the same in every game: lines and crossings early, carriages and interchanges later. |
+| 32 | 2026-12-09 | Feature | Up to 7 lines. |
+| 33 | 2026-12-09 | Feature | A link between two stations uses one bridge or tunnel however many times it crosses water. |
+| 34 | 2026-12-09 | Feature | A city is complete at 43 stations: no more stations appear, and riders come 15% faster every week after. |
+| 35 | 2026-12-09 | Fix | Rider pace retuned: Seattle a little faster, New York a little slower. |
+| 36 | 2026-12-09 | Feature | The difficulty bot picks its own upgrades, plays repeatable seeded games and searches for strong strategies (saved in tools/bot-strategies.json). |
+| 37 | 2026-12-09 | Fix | Budapest: stations and riders arrive a little faster (tried 1.12, settled on 1.06). |
+| 38 | 2026-12-09 | Fix | New York: stations and riders arrive at 1.1, about as hard as before the fixed weekly lists. |
+| 39 | 2026-12-09 | Fix | Sydney: stations and riders arrive at 1.35, so the fixed weekly lists leave it only slightly easier than before. |
+| 40 | 2026-12-09 | Fix | Sydney's unlock score in Hong Kong set to 500, then 450. |
+| 41 | 2026-12-09 | Fix | Riders board any train that gets them there within 1.5 trips of their best route; a line one stop slower used to carry none of them and skip the stop. |
+| 42 | 2026-12-09 | Feature | View map after a loss: the whole network frozen as it stood, with a bar back to the results. |
+| 43 | 2026-12-09 | Fix | Dotted water crossings: dots spread evenly over the water, never sitting on a solid stretch. |
+| 44 | 2026-12-09 | Fix | Every change is saved as soon as it's made, paused or not; a new game is saved at once, and pausing always saves. |
+| 45 | 2026-12-09 | Fix | An older tab can no longer overwrite newer progress saved by another tab; coming back to it offers to load the save, keep playing, or go to the menu. |
+| 46 | 2026-12-09 | Fix | A save taken mid-drag leaves out a line still being drawn. |
+| 47 | 2026-12-09 | Fix | When browser storage is full, the old save makes room for the new one; the player is told once if saves can't be stored. |
+| 48 | 2026-12-09 | Fix | A damaged or older save can't break the menu or Resume: it is checked, missing parts default, and one that won't open is set aside with a message. |
+| 49 | 2026-12-09 | Fix | The game also saves when Chrome freezes a background tab. |
+| 50 | 2026-12-10 | Fix | Trains turn round at the end of a line without piling their carriages on the last stop; every rider stays in the car they're in. |
+| 51 | 2026-12-10 | Fix | A save taken while a carriage was moving off a full train no longer puts too many riders on the smaller train. |
+| 52 | 2026-12-10 | Fix | The end-of-week save always includes the upgrade choice. |
+| 53 | 2026-12-11 | Feature | General users row on the admin screen: everyone's play while signed out, added together. |
+| 54 | 2026-12-11 | Fix | Play while signed out no longer moves to the next account that signs in on that browser. |
+| 55 | 2026-12-13 | Feature | A train placed on a line sets off toward an overcrowded station on it, or else the nearest station with riders waiting; after that it runs as usual. |
+| 56 | 2026-12-13 | Fix | Lines bend in to every station they stop at: no breaks where a line changes lanes at a busy station, and trains always pass under the stations they serve. |
+| 57 | 2026-12-13 | Fix | Line-end Ts at interchanges start beyond the white ring, instead of hiding their shaft under it. |
+| 58 | 2026-12-13 | Fix | A carriage dropped on a line joins that line's nearest train, not the one with the fewest carriages; where lines run side by side, the line under the pointer decides. |
+| 59 | 2026-12-13 | Feature | The train a carriage will join is outlined while the carriage is dragged. |
+| 60 | 2026-12-13 | Feature | While paused, clicking a line's colour tag at the bottom of the screen removes the line; its trains finish their trips first. |
+| 61 | 2026-12-13 | Feature | A train or carriage held over a line lies along it and turns a faded tint of the line it would join, so you can see which line it goes on before letting go. |
