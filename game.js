@@ -25,7 +25,7 @@ let COLORS = PALETTES.london;
 // Riders drawn on a train: white on dark inks, ink on pale ones.
 const paxInk = c => { const n = parseInt(c.slice(1), 16), l = .299 * (n >> 16) + .587 * (n >> 8 & 255) + .114 * (n & 255); return l > 165 ? '#1A1F29' : '#fff'; };
 const MAX_LINES = 7;
-const ST_R = 11, LW = 7, GAP = LW + 1.8, HANDLE = 24, TLEN = 25, TWID = 14;
+const ST_R = 11, IX_PAD = 6.5, LW = 7, GAP = LW + 1.8, HANDLE = 24, TLEN = 25, TWID = 14;
 const CAP = 6, CAP_X = 18, FAIL_T = 42, CAR = 6;
 const VMAX = 74, ACC = 110, BOARD_T = 0.3, BOARD_X = 0.1, DWELL = 0.4;
 const TRANSFER = 1.6, REVERSE = 2.4;
@@ -384,10 +384,40 @@ function freeShape(S, P, inDir = -1, outDir = -1) {
 function leaveIdx(L, S, T) { const sh = L.shapeAt && L.shapeAt.get(pairKey(S, T)); return !sh ? -1 : S.id < T.id ? sh.seq[0] : m8(sh.seq.at(-1) + 4); }
 function arriveIdx(L, R, S) { const sh = L.shapeAt && L.shapeAt.get(pairKey(R, S)); return !sh ? -1 : R.id < S.id ? sh.seq.at(-1) : m8(sh.seq[0] + 4); }
 const leaveDir = (L, S, T) => DIR[Math.max(0, leaveIdx(L, S, T))];
-function linkPts(L, a, b, off) {
-  const sh = L.shapeAt.get(pairKey(a, b));
-  const pts = roundCorners(off ? offsetPoly(sh.raw, off) : sh.raw, 18).slice();
-  return a.id > b.id ? pts.reverse() : pts;
+// A line in a bundle runs in its own lane between stops but bends in to each station it stops at, so its trains
+// always pass under the stations they serve, and each link of a line meets the next at the station's centre
+// (where the lanes of two bundles differ, the line can't break or jump there). The lanes fan in over the last
+// stretch of the link, measured along its middle: longer the wider the bundle (half is how far its outermost
+// lane sits from the middle), but the same for every lane of a bundle, so they close up in proportion and never
+// cross on the way in; on a short link it is cut to under half the link.
+const easeOut = t => 1 - (1 - t) * (1 - t);
+// Also gives where the lane would meet each station if it didn't bend in: which side of the bundle it runs on.
+function linkPts(L, a, b, off, half = Math.abs(off)) {
+  const sh = L.shapeAt.get(pairKey(a, b)), mid = roundCorners(sh.raw, 18), lane = off ? roundCorners(offsetPoly(sh.raw, off), 18) : mid;
+  const pts = off ? taperEnds(lane, mid, ST_R + 8 + 1.2 * half) : mid.slice(), ends = [lane[0], lane.at(-1)];
+  return a.id > b.id ? { pts: pts.reverse(), ends: ends.reverse() } : { pts, ends };
+}
+const cumLen = P => { const C = [0]; for (let k = 1; k < P.length; k++) C.push(C[k - 1] + Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1])); return C; };
+function lenAt(P, C, s) {
+  let k = 1; while (k < P.length - 1 && C[k] < s) k++;
+  const l = C[k] - C[k - 1], t = l > 0 ? clamp((s - C[k - 1]) / l, 0, 1) : 0;
+  return [P[k - 1][0] + (P[k][0] - P[k - 1][0]) * t, P[k - 1][1] + (P[k][1] - P[k - 1][1]) * t];
+}
+// The lane `lane`, its ends drawn in to those of `mid` (the link's middle, station centre to station centre).
+// Points are matched by the fraction of the way along each; the lane's own points are kept where it is at full spread.
+// The lane fans in over the last `len` at each end.
+function taperEnds(lane, mid, len) {
+  const Cm = cumLen(mid), Cl = cumLen(lane), Lm = Cm.at(-1), Ll = Cl.at(-1), T = Math.min(len, Lm * .4);
+  if (!(T > 1) || !(Ll > 1)) return mid.slice();
+  const f = T / Lm, n = Math.max(4, Math.ceil(T / 2.5)), out = [];
+  const at = t => {
+    const w = easeOut(clamp(Math.min(t, 1 - t) / f, 0, 1)), m = lenAt(mid, Cm, t * Lm), l = lenAt(lane, Cl, t * Ll);
+    return [m[0] + (l[0] - m[0]) * w, m[1] + (l[1] - m[1]) * w];
+  };
+  for (let i = 0; i <= n; i++) out.push(at(f * i / n));
+  for (let k = 0; k < lane.length; k++) if (Cl[k] > f * Ll + .5 && Cl[k] < (1 - f) * Ll - .5) out.push(lane[k]);
+  for (let i = n; i >= 0; i--) out.push(at(1 - f * i / n));
+  return out;
 }
 
 // ---------- lines & paths ----------
@@ -483,10 +513,11 @@ function loopTee(L, segs) {
 const STUB_COST = [0, 1, 3, 8], T_CLEAR = GAP + .4, T_BAR = 9, T_FROM = ST_R + 3, T_STEP = 3;
 const dirOf = (x, y) => m8(Math.round(Math.atan2(y, x) / (Math.PI / 4)));
 // A T as two segments, the shaft beyond the station and the bar across its tip, plus points along both
-// every few pixels (how much of a T is covered is counted at these).
-function teeParts(p0, k, len = HANDLE) {
-  const [ux, uy] = DIR[k], tip = [p0[0] + ux * len, p0[1] + uy * len];
-  const parts = [[[p0[0] + ux * T_FROM, p0[1] + uy * T_FROM], tip], [[tip[0] - uy * T_BAR, tip[1] + ux * T_BAR], [tip[0] + uy * T_BAR, tip[1] - ux * T_BAR]]];
+// every few pixels (how much of a T is covered is counted at these). At an interchange, whose ring is wider
+// (by IX_PAD), the whole T sits that much further out, so as much of its shaft shows as anywhere else.
+function teeParts(p0, k, len = HANDLE, ext = 0) {
+  const [ux, uy] = DIR[k], tip = [p0[0] + ux * (len + ext), p0[1] + uy * (len + ext)];
+  const parts = [[[p0[0] + ux * (T_FROM + ext), p0[1] + uy * (T_FROM + ext)], tip], [[tip[0] - uy * T_BAR, tip[1] + ux * T_BAR], [tip[0] + uy * T_BAR, tip[1] - ux * T_BAR]]];
   const pts = [];
   for (const [p, q] of parts) {
     const n = Math.max(1, Math.round(Math.hypot(q[0] - p[0], q[1] - p[1]) / T_STEP));
@@ -513,7 +544,7 @@ function placeStubs(reqs) {
   }
   const placed = [];
   const clash = (S, T) => {     // how much of T is covered by lines, placed Ts and other stations
-    const R = HANDLE + T_BAR + T_CLEAR, cx = T.tip[0], cy = T.tip[1], near = [];
+    const R = HANDLE + IX_PAD + T_BAR + T_CLEAR, cx = T.tip[0], cy = T.tip[1], near = [];
     for (const g of legs) if (!(g.x1 < cx - R || g.x0 > cx + R || g.y1 < cy - R || g.y0 > cy + R)) near.push([g.a, g.b]);
     for (const o of placed) if (Math.abs(o.tip[0] - cx) < 2 * R && Math.abs(o.tip[1] - cy) < 2 * R) near.push(...o.parts);
     let c = teeCover(T, near);
@@ -527,14 +558,15 @@ function placeStubs(reqs) {
   const groups = [...byS].sort((x, y) => y[1].length - x[1].length || x[0].id - y[0].id);
   for (const [S, rs] of groups) {
     for (const r of rs) {
-      const [ux, uy] = DIR[r.a], side = r.end === 'loop' ? 0 : Math.sign(ux * (r.p0[1] - S.y) - uy * (r.p0[0] - S.x));
+      // which side of its bundle the line runs on (where its lane would meet the station)
+      const [ux, uy] = DIR[r.a], q = r.lane || r.p0, side = r.end === 'loop' ? 0 : Math.sign(ux * (q[1] - S.y) - uy * (q[0] - S.x)), ext = S.ix ? IX_PAD : 0;
       r.opts = [];
       for (let k = 0; k < 8; k++) {
         const t = m8(k - r.a), dev = Math.min(t, 8 - t);
         if (dev === 4) continue;                       // never back along its own line or into its loop
         // full length if any way is clear; a shorter T only where every way is taken at full length
         for (const len of [HANDLE, HANDLE * .72]) {
-          const T = teeParts(r.p0, k, len);
+          const T = teeParts(r.p0, k, len, ext);
           T.c = STUB_COST[dev] + (dev && side && (t < 4 ? 1 : -1) !== side ? .4 : 0) + (len < HANDLE ? 20 : 0);
           T.hit = clash(S, T);
           r.opts.push(T);
@@ -591,8 +623,8 @@ function rebuildAll() {
     const s = seqOf(L), segs = [];
     for (let i = 0; i < s.length - 1; i++) {
       const a = s[i], b = s[i + 1], arr = groups.get(gk(L, a, b)), idx = arr.indexOf(L);
-      const pts = linkPts(L, a, b, (idx - (arr.length - 1) / 2) * GAP);
-      segs.push({ a, b, pts, parts: wetParts(pts), hstamp: -1, holes: [] });
+      const { pts, ends } = linkPts(L, a, b, (idx - (arr.length - 1) / 2) * GAP, (arr.length - 1) / 2 * GAP);
+      segs.push({ a, b, pts, lane: ends, parts: wetParts(pts), hstamp: -1, holes: [] });
     }
     L.segs = segs;
     const sig = segs.map(g => g.pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')).join('|') + (L.loop ? 'L' : '');
@@ -600,8 +632,8 @@ function rebuildAll() {
     L.hd = [];
     if (!L.loop) {
       const n = L.st.length;
-      stubs.push({ L, end: 'head', S: L.st[0], p0: segs[0].pts[0], a: m8(leaveIdx(L, L.st[0], L.st[1]) + 4) });
-      stubs.push({ L, end: 'tail', S: L.st[n - 1], p0: segs[segs.length - 1].pts.at(-1), a: m8(leaveIdx(L, L.st[n - 1], L.st[n - 2]) + 4) });
+      stubs.push({ L, end: 'head', S: L.st[0], p0: segs[0].pts[0], lane: segs[0].lane[0], a: m8(leaveIdx(L, L.st[0], L.st[1]) + 4) });
+      stubs.push({ L, end: 'tail', S: L.st[n - 1], p0: segs[segs.length - 1].pts.at(-1), lane: segs[segs.length - 1].lane[1], a: m8(leaveIdx(L, L.st[n - 1], L.st[n - 2]) + 4) });
     } else stubs.push(loopTee(L, segs));
   }
   placeStubs(stubs);
@@ -1243,7 +1275,7 @@ function showMenu() { closeVeil(); $('#viewbar').hidden = true; $('#hud').hidden
 function toMenu() { autosave(); G = null; drag = null; showMenu(); buildMenu(); }
 function setSpeed(s, byPlayer = false) {
   if (!G) return;
-  G.speed = s; if (s) G.lastSpeed = s;
+  G.speed = s; if (s) G.lastSpeed = s; hudDirty = true;
   ['sp0', 'sp1', 'sp2'].forEach((id, i) => $('#' + id).setAttribute('aria-pressed', String(i === s)));
   if (byPlayer && !s) autosave();   // the player paused
 }
@@ -1413,22 +1445,39 @@ function stationAt(p, extra = 0) {
   for (const S of G.stations) { const d = Math.hypot(S.x - p.x, S.y - p.y); if (d < bd) { bd = d; best = S; } }
   return best;
 }
-const trainAt = (p, slack = 4) => { const h = trainCarAt(p, slack); return h ? h.T : null; };
-function trainCarAt(p, slack = 4) {
-  // hit-test against each car's rotated body, with a few pixels of slack; c = 0 is the lead car
-  let best = null, bd = 1e9;
-  for (const T of G.trains) {
-    const P = T.line.path; if (!P) continue;
-    for (let c = 0; c <= T.cars; c++) {
-      let d = T.d - T.dir * c * (TLEN + 3);
-      if (P.loop) d = ((d % P.total) + P.total) % P.total;
-      const q = pointAt(P, d), x = q.x + T.vis.x, y = q.y + T.vis.y, dx = p.x - x, dy = p.y - y;
-      const u = Math.abs(dx * q.tx + dy * q.ty) - TLEN / 2, v = Math.abs(-dx * q.ty + dy * q.tx) - TWID / 2;
-      const out = Math.hypot(Math.max(0, u), Math.max(0, v));
-      if (out <= px(slack) && out < bd) { bd = out; best = { T, c }; }
-    }
+// How far p is from each car of T, measured to the car's rotated body (0 on it): f(c, dist), c = 0 the lead car.
+function carDists(T, p, f) {
+  const P = T.line.path; if (!P) return;
+  for (let c = 0; c <= T.cars; c++) {
+    let d = T.d - T.dir * c * (TLEN + 3);
+    if (P.loop) d = ((d % P.total) + P.total) % P.total;
+    const q = pointAt(P, d), dx = p.x - q.x - T.vis.x, dy = p.y - q.y - T.vis.y;
+    const u = Math.abs(dx * q.tx + dy * q.ty) - TLEN / 2, v = Math.abs(-dx * q.ty + dy * q.tx) - TWID / 2;
+    f(c, Math.hypot(Math.max(0, u), Math.max(0, v)));
   }
+}
+const trainAt = (p, slack = 4) => { const h = trainCarAt(p, slack); return h ? h.T : null; };
+// The car nearest p within a few pixels of slack, of a train that passes `ok` if given.
+function trainCarAt(p, slack = 4, ok = null) {
+  let best = null, bd = 1e9;
+  for (const T of G.trains) if (!ok || ok(T)) carDists(T, p, (c, out) => { if (out <= px(slack) && out < bd) { bd = out; best = { T, c }; } });
   return best;
+}
+// The train a carriage dropped at p joins: the one it's dropped on; else, dropped on a line, the train on that line
+// nearest the drop point (to the nearest of its cars), whatever else is near; else one just beside the drop point.
+// A train's body is wider than the gap between lanes, so a drop on a train counts only where that train's line is
+// as near as any other: on a lane in a bundle, the line under the pointer decides. Never a train on its way off its
+// line; null if none. A carriage pulled off a train may come back to it (the caller leaves it where it is).
+function carTarget(p) {
+  const ok = T => !T.leaving && !T.line.closing, on = trainCarAt(p, 1, ok), sg = segAt(p);
+  const lineD = L => L.segs.reduce((m, g) => Math.min(m, distPoly(p, g.pts)), Infinity);
+  if (on && (!sg || sg.L === on.T.line || lineD(on.T.line) <= lineD(sg.L) + 1)) return on.T;
+  if (sg) {
+    let best = null, bd = Infinity;
+    for (const T of G.trains) if (T.line === sg.L && ok(T)) carDists(T, p, (c, out) => { if (out < bd) { bd = out; best = T; } });
+    return best;
+  }
+  const near = trainCarAt(p, 12, ok); return near ? near.T : null;
 }
 function segAt(p) {
   let best = null, bd = LW / 2 + px(9);
@@ -1612,26 +1661,25 @@ function endDrag(p) {
     else if (!sg) T.leaving = 'stock';
     hudDirty = true;
   } else if (d.kind === 'car') {
-    // Onto a train or a line: it joins that train (or the line's train with the fewest carriages).
-    // Anywhere else: back to stock. It uncouples at the train's next stop.
+    // Onto a train or a line: it joins that train, or the line's train nearest where it's dropped (carTarget).
+    // Back on (or nearest to) its own train, or on a line with no train to take it: it stays. Anywhere else: back to
+    // stock. It uncouples at the train's next stop.
     const T = d.T;
     if (!G.trains.includes(T) || T.leaving || T.cars <= (T.carOut ? T.carOut.length : 0)) return;
     if (Math.hypot(p.x - d.start.x, p.y - d.start.y) < px(8)) return;
-    let to = trainAt(p, 12);
-    if (!to) { const sg = segAt(p); if (sg) to = G.trains.filter(t => t.line === sg.L && t !== T && !t.leaving).sort((a, b) => a.cars - b.cars)[0] || T; }
-    if (to === T || (to && to.leaving)) return;
+    const to = carTarget(p);
+    if (to === T || (!to && segAt(p))) return;
     (T.carOut = T.carOut || []).push(to || null);
     sfx('line'); hudDirty = true;
   } else if (d.kind === 'item') {
     if (d.what === 'train' && G.inv.trains > 0) {
       const sg = segAt(p); if (sg) { addTrainAt(sg.L, p); G.inv.trains--; }
     } else if (d.what === 'cars' && G.inv.cars > 0) {
-      let T = trainAt(p, 12);
-      if (!T) { const sg = segAt(p); if (sg) T = G.trains.filter(t => t.line === sg.L && !t.leaving).sort((a, b) => a.cars - b.cars)[0]; }
-      if (T && !T.leaving) { T.cars++; G.inv.cars--; } else toast('Drop a carriage on a train');
+      const T = carTarget(p);
+      if (T) { T.cars++; G.inv.cars--; } else toast('Drop a carriage on a train');
     } else if (d.what === 'ix' && G.inv.ix > 0) {
       const S = stationAt(p, 6);
-      if (S && !S.ix) { S.ix = true; G.inv.ix--; G.routesDirty = true; }
+      if (S && !S.ix) { S.ix = true; G.inv.ix--; rebuildAll(); }
     }
     hudDirty = true;
   }
@@ -1681,6 +1729,17 @@ $('#inv').addEventListener('pointerdown', e => {
   const end = ev => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end); if (drag && drag.kind === 'item') endDrag(evPoint(ev)); };
   window.addEventListener('pointermove', mv); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
 });
+// Paused, clicking a line's tag removes the line, as taking it off all its stations would: its trains finish
+// their trips first (closeLine).
+function tabRemove(e) {
+  const t = e.target.closest('.tab.used');
+  if (!t || !G || G.over || G.modal || G.paused || drag) return;
+  const L = G.lines.find(l => l.ci === +t.dataset.ci && !l.closing); if (!L) return;
+  if (G.speed !== 0) { toast('Pause to remove a line'); return; }
+  closeLine(L); sfx('line'); editDue = true; hudDirty = true;
+}
+$('#tabs').addEventListener('click', tabRemove);
+$('#tabs').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.tab.used')) { e.preventDefault(); e.stopPropagation(); tabRemove(e); } });
 $('#sp0').onclick = () => setSpeed(0, true);
 $('#sp1').onclick = () => setSpeed(1);
 $('#sp2').onclick = () => setSpeed(2);
@@ -1728,9 +1787,13 @@ function hud() {
   const items = [['train', G.inv.trains, 'Trains: drag onto a line'], ['cars', G.inv.cars, 'Carriages: drag onto a train'], ['ix', G.inv.ix, 'Interchanges: drag onto a station'], ['cross', crossLeft, cn[0].toUpperCase() + cn.slice(1) + 's left']];
   $('#inv').innerHTML = items.filter(([k, n]) => k === 'train' || k === 'cross' || n > 0 || (k === 'cars' && G.inv.cars) || (k === 'ix' && G.inv.ix))
     .map(([k, n, label]) => `<button class="item${k === 'cross' ? ' static' : ''}" data-k="${k}" title="${label}" aria-label="${label}: ${n}"${n <= 0 && k !== 'cross' ? ' aria-disabled="true"' : ''}>${k === 'cross' ? crossIcon(28, 20) : ICON[k]}<b>${n}</b></button>`).join('');
-  let h = '';
-  for (let i = 0; i < G.linesOwned; i++) { const L = G.lines.find(l => l.ci === i && !l.closing) || G.lines.find(l => l.ci === i); h += `<span class="tab ${!L ? 'free' : L.closing ? 'closing' : 'used'}" style="--c:${COLORS[i]}" title="${!L ? 'Free line' : 'In use'}"></span>`; }
-  $('#tabs').innerHTML = h;
+  // paused, a line in use can be removed by clicking its tag (see #tabs below)
+  let h = ''; const del = G.speed === 0 && !G.over;
+  for (let i = 0; i < G.linesOwned; i++) {
+    const L = G.lines.find(l => l.ci === i && !l.closing) || G.lines.find(l => l.ci === i), used = L && !L.closing;
+    h += `<span class="tab ${!L ? 'free' : L.closing ? 'closing' : 'used'}" data-ci="${i}" style="--c:${COLORS[i]}" title="${!L ? 'Free line' : !used ? 'Closing' : del ? 'Click to remove this line' : 'In use (pause to remove it)'}"${used && del ? ' role="button" tabindex="0" aria-label="Remove this line"' : ''}></span>`;
+  }
+  $('#tabs').innerHTML = h; $('#tabs').classList.toggle('del', del);
   $('#hint').textContent = !G.lines.length && !drag ? 'Drag from one station to another to draw a line' : '';
 }
 
@@ -1920,7 +1983,7 @@ function render(now) {
       ctx.beginPath(); ctx.arc(S.x, S.y, R, 0, 7); ctx.strokeStyle = 'rgba(229,72,77,.18)'; ctx.lineWidth = 5; ctx.stroke();
       ctx.beginPath(); ctx.arc(S.x, S.y, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * S.oc); ctx.strokeStyle = ALERT; ctx.lineWidth = 5; ctx.lineCap = 'butt'; ctx.stroke(); ctx.lineCap = 'round';
     }
-    if (S.ix) { ctx.beginPath(); ctx.arc(S.x, S.y, ST_R + 6.5, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke(); }
+    if (S.ix) { ctx.beginPath(); ctx.arc(S.x, S.y, ST_R + IX_PAD, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke(); }
     const r = ST_R * .82 * k;
     if (r > .5) { shapePath(ctx, S.shape, S.x, S.y, r); ctx.lineWidth = 4.5; ctx.strokeStyle = CASE; ctx.stroke(); ctx.fillStyle = INK; ctx.fill(); }
     if (G.over && G.over.S === S) { ctx.beginPath(); ctx.arc(S.x, S.y, ST_R + 18 + blink * 10, 0, 7); ctx.strokeStyle = ALERT; ctx.lineWidth = 3; ctx.stroke(); }
@@ -1986,13 +2049,27 @@ function drawDragUnder() {
 function drawDragOver() {
   const d = drag; if (!d || !d.p) return;
   const { x, y } = d.p;
+  // a carriage in hand: the train it would join is outlined (carTarget, as on dropping it)
+  const carried = (d.kind === 'item' && d.what === 'cars' && G.inv.cars > 0) || (d.kind === 'car' && Math.hypot(x - d.start.x, y - d.start.y) >= px(8));
+  const to = carried ? carTarget(d.p) : null;
+  if (to && to !== d.T) {
+    const P = to.line.path;
+    for (let c = 0; c <= to.cars; c++) {
+      let dd = to.d - to.dir * c * (TLEN + 3);
+      if (P.loop) dd = ((dd % P.total) + P.total) % P.total;
+      const q = pointAt(P, dd);
+      ctx.save(); ctx.translate(q.x + to.vis.x, q.y + to.vis.y); ctx.rotate(headingAt(P, dd));
+      ctx.beginPath(); ctx.roundRect(-TLEN / 2 - 3, -TWID / 2 - 3, TLEN + 6, TWID + 6, 6); ctx.strokeStyle = INK; ctx.lineWidth = 2.2; ctx.stroke();
+      ctx.restore();
+    }
+  }
   if (d.kind === 'train' || (d.kind === 'car' && Math.hypot(x - d.start.x, y - d.start.y) >= px(8))) {
     ctx.save(); ctx.translate(x, y); ctx.globalAlpha = .9;
     ctx.beginPath(); ctx.roundRect(-TLEN / 2, -TWID / 2, TLEN, TWID, 3.2); ctx.fillStyle = COLORS[d.T.line.ci]; ctx.fill(); ctx.strokeStyle = CASE; ctx.lineWidth = 1.4; ctx.stroke();
     ctx.restore(); ctx.globalAlpha = 1;
   } else if (d.kind === 'item') {
     ctx.save(); ctx.translate(x, y); ctx.globalAlpha = .9;
-    if (d.what === 'ix') { ctx.beginPath(); ctx.arc(0, 0, ST_R + 6.5, 0, 7); ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke(); }
+    if (d.what === 'ix') { ctx.beginPath(); ctx.arc(0, 0, ST_R + IX_PAD, 0, 7); ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.stroke(); }
     else { ctx.beginPath(); ctx.roundRect(-TLEN / 2, -TWID / 2, TLEN, TWID, 3.2); ctx.fillStyle = d.what === 'train' ? INK : 'rgba(26,31,41,.55)'; ctx.fill(); }
     ctx.restore(); ctx.globalAlpha = 1;
   }

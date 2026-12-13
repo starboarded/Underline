@@ -60,6 +60,8 @@ button{font:inherit;color:inherit}
 .tab{width:34px;height:10px;border-radius:5px;background:var(--c)}
 .tab.free{background:transparent;box-shadow:inset 0 0 0 2px var(--c);opacity:.75}
 .tab.closing{opacity:.3}
+#tabs.del .tab.used{cursor:pointer;transition:box-shadow .12s}
+#tabs.del .tab.used:hover,#tabs.del .tab.used:focus-visible{outline:none;box-shadow:0 0 0 2.5px #fff,0 0 0 4.5px var(--ink)}
 #toast{position:absolute;top:84px;left:50%;transform:translate(-50%,-6px);background:var(--ink);color:#fff;padding:8px 14px;border-radius:9px;font-size:15px;opacity:0;transition:opacity .2s,transform .2s;white-space:nowrap}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 #hint{position:absolute;bottom:92px;left:50%;transform:translateX(-50%);font-size:16px;font-weight:600;color:var(--ink);background:rgba(255,255,255,.88);padding:8px 14px;border-radius:9px;border:1px solid var(--edge);text-align:center;max-width:calc(100vw - 32px)}
@@ -176,13 +178,13 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
     <ul>
       <li><b>Draw a line</b>Drag from one station to another, and keep dragging to add more stops. Pass back over the last stop to drop it.</li>
       <li><b>Extend or shorten</b>Drag the T at a line's end. Drag it back over the last stop to drop that stop, and over the next one to drop that too.</li>
-      <li><b>Remove a line</b>Shorten it down to a single stop and let go. Its trains finish their trip, then go back to stock; until then, only the stretch each one still has to drive stays on the map, faded. Its colour is free at once, so you can draw a new line straight away, even while paused; with no train in stock, the new line gets the old one when it finishes its trip.</li>
+      <li><b>Remove a line</b>Shorten it down to a single stop and let go, or, while paused, click its colour tag at the bottom of the screen. Its trains finish their trip, then go back to stock; until then, only the stretch each one still has to drive stays on the map, faded. Its colour is free at once, so you can draw a new line straight away, even while paused; with no train in stock, the new line gets the old one when it finishes its trip.</li>
       <li><b>Add a stop mid-line</b>Grab a link between two stops and drag it onto another station.</li>
       <li><b>Drop a stop</b>Grab a link and drag it over either stop it joins. A middle stop drops out and the line closes up around it; at an end, the link comes loose and you carry on dragging it.</li>
       <li><b>Flip a bend</b>Grab a link and let go without adding or dropping a stop: the bend moves to the other end, and the links next to it adjust if they must.</li>
       <li><b>Bends and rivers</b>Lines turn at most 90° at a stop. Where a line has to double back, it turns 90° at the stop and its links bend in 45° steps to finish the turn. A link over water is drawn dotted and uses one tunnel or bridge, however many times it crosses; lines take a dry route whenever there is one. A line drawn hollow is passing a station it doesn't stop at.</li>
       <li><b>Loops</b>Drag an end onto the line's first stop to close a loop. To open it, pull the loop's T toward the side that should come loose.</li>
-      <li><b>Trains and upgrades</b>Trains stop only where riders get on or off, and at the ends of a line; elsewhere they run straight through. Drag trains between lines, or off the network to put them away. Drag carriages onto trains and interchanges onto stations. Grab a carriage behind a train to move it to another train, or drop it off the network to put it away; it uncouples at the next stop.</li>
+      <li><b>Trains and upgrades</b>Trains stop only where riders get on or off, and at the ends of a line; elsewhere they run straight through. A train dropped on a line sets off toward an overcrowded station on it, or else the nearest one with riders waiting. Drag trains between lines, or off the network to put them away. Drag carriages onto trains and interchanges onto stations; a carriage dropped on a line joins that line's nearest train, outlined while you drag. Grab a carriage behind a train to move it to another train, or drop it off the network to put it away; it uncouples at the next stop.</li>
       <li><b>Weeks</b>Every Monday brings a new train and a choice of two upgrades. Each city offers the same upgrades in the same weeks every game: new lines and crossings early, carriages and interchanges later, and up to 7 lines. A station left overcrowded too long ends the game. Space pauses.</li>
       <li><b>A complete city</b>Once a city has 43 stations, no more appear, but riders keep coming 15% faster every week.</li>
       <li><b>Busier cities</b>Riders gather three times as fast at a station no line stops at. In the cities you unlock, crowds turn up all at once, a station fails faster the more it overflows, and the city gets busier every week.</li>
@@ -217,7 +219,7 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
 <div class="veil" id="veil" hidden><div class="card" id="card" role="dialog" aria-modal="true"></div></div>
 
 <script src="maps.js?v=254e2241"></script>
-<script src="game.js?v=726c65a4"></script>
+<script src="game.js?v=54daf863"></script>
 <!--online--><script src="online.js?v=e572e57f"></script><!--/online-->
 </body>
 </html>
