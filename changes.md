@@ -1,8 +1,8 @@
 # Changes
 
-- Total changes: 70
-- Features: 31
-- Fixes: 39
+- Total changes: 75
+- Features: 32
+- Fixes: 43
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
 
@@ -78,3 +78,8 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 68 | 2026-12-14 | Fix | A lane turning in to a station is drawn beneath the lanes beside it, so their edges stay clean instead of being cut across. |
 | 69 | 2026-12-14 | Feature | A station takes 4 lines at most, and an interchange 6. A line dragged to a full station is refused with a red preview and a message; games saved with more keep their lines. |
 | 70 | 2026-12-14 | Fix | Letting go of a link after dragging it somewhere it couldn't go (no crossings left, or a full station) no longer flips its bend as well. |
+| 71 | 2026-12-14 | Fix | Lanes no longer turn in, taper or tuck under each other near stations. Line drawing was rewritten: every lane keeps its full width straight up to its station and ends under it, and where a line goes on through a stop its lanes either side are joined under the station, so a line is never broken. |
+| 72 | 2026-12-14 | Feature | A station whose lanes reach past its shape stands on a white platform just big enough to cover them, and an interchange's ring grows the same way. Riders, overcrowding rings, line-end T's and clicks on the station all go by the bigger size. |
+| 73 | 2026-12-14 | Fix | Links of different lines that run along the same corridor (parallel and close, not only those between the same two stops) are moved apart like lanes, so lines no longer run on top of each other. Of two leaving a stop the same way, the one that turns off first takes the side it turns to. |
+| 74 | 2026-12-14 | Fix | A link that is nearly straight runs dead straight, the small difference hidden under its stations, instead of making a little kink just beside a station. |
+| 75 | 2026-12-14 | Fix | A train standing at a stop, or crossing from one lane to the next under a station, faces the way its lanes run instead of turning partly sideways. |
