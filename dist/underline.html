@@ -403,19 +403,28 @@ function offsetPoly(pts, off) {
     return [p[0] + v[0] * off, p[1] + v[1] * off];
   });
 }
-function roundCorners(pts, r) {
-  if (pts.length < 3) return pts;
+// pts with each inner corner k turned into a circular arc of radius rad (or rad[k]: a radius, or [if it turns
+// right, if it turns left]). Where the legs either side are too short, the arc is smaller: a leg between two
+// corners lends each half its length, a leg at either end of pts nearly all of it.
+function roundCorners(pts, rad) {
+  const n = pts.length;
+  if (n < 3) return pts.slice();
+  const len = []; for (let k = 0; k < n - 1; k++) len.push(Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]));
+  const lend = k => (k === 0 || k === n - 2 ? .9 : .5) * len[k];
   const out = [pts[0]];
-  for (let k = 1; k < pts.length - 1; k++) {
-    const p0 = pts[k - 1], p1 = pts[k], p2 = pts[k + 1];
-    const d1 = Math.hypot(p0[0] - p1[0], p0[1] - p1[1]), d2 = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
-    const rr = Math.min(r, d1 * .45, d2 * .45);
-    if (rr < 1) { out.push(p1); continue; }
-    const q1 = [p1[0] + (p0[0] - p1[0]) / d1 * rr, p1[1] + (p0[1] - p1[1]) / d1 * rr];
-    const q2 = [p1[0] + (p2[0] - p1[0]) / d2 * rr, p1[1] + (p2[1] - p1[1]) / d2 * rr];
-    for (let i = 0; i <= 6; i++) { const t = i / 6, u = 1 - t; out.push([u * u * q1[0] + 2 * t * u * p1[0] + t * t * q2[0], u * u * q1[1] + 2 * t * u * p1[1] + t * t * q2[1]]); }
+  for (let k = 1; k < n - 1; k++) {
+    const p = pts[k], d1 = len[k - 1], d2 = len[k];
+    if (d1 < 1e-6 || d2 < 1e-6) { out.push(p); continue; }
+    const ux = (p[0] - pts[k - 1][0]) / d1, uy = (p[1] - pts[k - 1][1]) / d1, vx = (pts[k + 1][0] - p[0]) / d2, vy = (pts[k + 1][1] - p[1]) / d2;
+    const cr = ux * vy - uy * vx, th = Math.atan2(Math.abs(cr), ux * vx + uy * vy), s = cr > 0 ? 1 : -1;
+    const r = typeof rad === 'number' ? rad : Array.isArray(rad[k]) ? rad[k][s > 0 ? 0 : 1] : rad[k];
+    const tn = Math.tan(th / 2), t = Math.min(r * tn, lend(k - 1), lend(k));
+    if (th < .02 || t < .3) { out.push(p); continue; }
+    const R = t / tn, qx = p[0] - ux * t, qy = p[1] - uy * t, cx = qx - uy * R * s, cy = qy + ux * R * s, a0 = Math.atan2(qy - cy, qx - cx);
+    const m = Math.max(2, Math.ceil(th * R / 2.5));
+    for (let i = 0; i <= m; i++) { const a = a0 + s * th * i / m; out.push([cx + Math.cos(a) * R, cy + Math.sin(a) * R]); }
   }
-  out.push(pts[pts.length - 1]);
+  out.push(pts[n - 1]);
   return out;
 }
 const pairKey = (a, b) => a.id < b.id ? a.id + '-' + b.id : b.id + '-' + a.id;
@@ -484,7 +493,7 @@ function linkShapes(A, B) {                            // every candidate shape 
       if (a >= 14 && d >= 14) add([p, q1, q2, q3], [a, r, r, d]);
     }
   }
-  for (const sh of out) { sh.pts = roundCorners(sh.raw, 18); sh.wet = crossCount(sh.pts); }
+  for (const sh of out) { sh.pts = roundCorners(sh.raw, R_IN); sh.wet = crossCount(sh.pts); }
   // A hook is only there to finish a turn: it may not take a line around water the plain shapes cross.
   const plainWet = Math.min(...out.filter(sh => sh.bends <= 2).map(sh => sh.wet));
   const res = out.filter(sh => sh.bends <= 2 || sh.wet === plainWet);
@@ -613,40 +622,55 @@ function freeShape(S, P, inDir = -1, outDir = -1) {
 function leaveIdx(L, S, T) { const sh = L.shapeAt && L.shapeAt.get(pairKey(S, T)); return !sh ? -1 : S.id < T.id ? sh.seq[0] : m8(sh.seq.at(-1) + 4); }
 function arriveIdx(L, R, S) { const sh = L.shapeAt && L.shapeAt.get(pairKey(R, S)); return !sh ? -1 : R.id < S.id ? sh.seq.at(-1) : m8(sh.seq[0] + 4); }
 const leaveDir = (L, S, T) => DIR[Math.max(0, leaveIdx(L, S, T))];
-// A line in a bundle runs in its own lane between stops but bends in to each station it stops at, so its trains
-// always pass under the stations they serve, and each link of a line meets the next at the station's centre
-// (where the lanes of two bundles differ, the line can't break or jump there). The lanes fan in over the last
-// stretch of the link, measured along its middle: longer the wider the bundle (half is how far its outermost
-// lane sits from the middle), but the same for every lane of a bundle, so they close up in proportion and never
-// cross on the way in; on a short link it is cut to under half the link.
-const easeOut = t => 1 - (1 - t) * (1 - t);
-// Also gives where the lane would meet each station if it didn't bend in: which side of the bundle it runs on.
-function linkPts(L, a, b, off, half = Math.abs(off)) {
-  const sh = L.shapeAt.get(pairKey(a, b)), mid = roundCorners(sh.raw, 18), lane = off ? roundCorners(offsetPoly(sh.raw, off), 18) : mid;
-  const pts = off ? taperEnds(lane, mid, ST_R + 8 + 1.2 * half) : mid.slice(), ends = [lane[0], lane.at(-1)];
-  return a.id > b.id ? { pts: pts.reverse(), ends: ends.reverse() } : { pts, ends };
-}
-const cumLen = P => { const C = [0]; for (let k = 1; k < P.length; k++) C.push(C[k - 1] + Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1])); return C; };
-function lenAt(P, C, s) {
-  let k = 1; while (k < P.length - 1 && C[k] < s) k++;
-  const l = C[k] - C[k - 1], t = l > 0 ? clamp((s - C[k - 1]) / l, 0, 1) : 0;
-  return [P[k - 1][0] + (P[k][0] - P[k - 1][0]) * t, P[k - 1][1] + (P[k][1] - P[k - 1][1]) * t];
-}
-// The lane `lane`, its ends drawn in to those of `mid` (the link's middle, station centre to station centre).
-// Points are matched by the fraction of the way along each; the lane's own points are kept where it is at full spread.
-// The lane fans in over the last `len` at each end.
-function taperEnds(lane, mid, len) {
-  const Cm = cumLen(mid), Cl = cumLen(lane), Lm = Cm.at(-1), Ll = Cl.at(-1), T = Math.min(len, Lm * .4);
-  if (!(T > 1) || !(Ll > 1)) return mid.slice();
-  const f = T / Lm, n = Math.max(4, Math.ceil(T / 2.5)), out = [];
-  const at = t => {
-    const w = easeOut(clamp(Math.min(t, 1 - t) / f, 0, 1)), m = lenAt(mid, Cm, t * Lm), l = lenAt(lane, Cl, t * Ll);
-    return [m[0] + (l[0] - m[0]) * w, m[1] + (l[1] - m[1]) * w];
+// A line in a bundle runs in its own lane between stops, and each link of a line starts and ends at the middle of
+// its stations, so a line can't break or jump where two of its links meet. A lane that passes under a station
+// (its middle within coverOf the station's) runs straight on, joined to the middle out of sight beneath it; a lane
+// further out turns 45° in to the middle and back out again, so its trains still pass under every station they
+// serve. Round a bend, a bundle's lanes are concentric arcs, the innermost of radius R_IN, so they keep their
+// spacing all the way round; the turns in and out of a station are arcs of radius R_IN too, and a join out of
+// sight under a station is a tight one (R_HID), so the lane stays straight right up to the station.
+const R_IN = 10, R_HID = 2.5;
+const coverOf = S => S.ix ? ST_R + IX_PAD : ST_R;
+// How far along from a station's middle a lane `b` to one side of it joins it: at 45° from further out than
+// cover; from within, steeply enough that the join stays under the station.
+const joinAt = (b, cover) => b >= cover ? b : Math.min(b, Math.sqrt(cover * cover - b * b) * .6);
+// The lane `off` to the right of link shape raw (station middle to station middle, the stations covering cA and cB),
+// in a bundle whose outermost lanes sit `half` either side of its middle. Null if the link is too short for it.
+function lanePts(raw, off, half, cA, cB) {
+  const rMid = R_IN + half;
+  if (!off) return roundCorners(raw, rMid);
+  const lane = offsetPoly(raw, off), n = lane.length;
+  const find = (P, c, cover) => {                     // where a lane leaving c joins P: t along P's leg i
+    for (let i = 0; i < P.length - 1; i++) {
+      const p = P[i], q = P[i + 1], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (l < 1e-6) continue;
+      const ux = (q[0] - p[0]) / l, uy = (q[1] - p[1]) / l, a0 = (p[0] - c[0]) * ux + (p[1] - c[1]) * uy;
+      const lat = Math.abs((c[0] - p[0]) * uy - (c[1] - p[1]) * ux), t = joinAt(lat, cover) - a0;
+      if (t <= l - .5) return { i, t: Math.max(0, t), l, r: lat < cover ? R_HID : R_IN };
+    }
+    return null;
   };
-  for (let i = 0; i <= n; i++) out.push(at(f * i / n));
-  for (let k = 0; k < lane.length; k++) if (Cl[k] > f * Ll + .5 && Cl[k] < (1 - f) * Ll - .5) out.push(lane[k]);
-  for (let i = n; i >= 0; i--) out.push(at(1 - f * i / n));
-  return out;
+  const s = find(lane, raw[0], cA), e = find(lane.slice().reverse(), raw[n - 1], cB);
+  if (!s || !e) return null;
+  const ei = n - 2 - e.i, et = e.l - e.t;             // the far end's join, on leg ei, et along it
+  if (ei < s.i || (ei === s.i && et < s.t + .5)) return null;
+  const on = (i, t) => { const p = lane[i], q = lane[i + 1], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; return [p[0] + (q[0] - p[0]) * t / l, p[1] + (q[1] - p[1]) * t / l]; };
+  const P = [raw[0], on(s.i, s.t)], R = [0, s.r];
+  for (let k = s.i + 1; k <= ei; k++) { P.push(lane[k]); R.push([rMid - off, rMid + off]); }
+  P.push(on(ei, et), raw[n - 1]); R.push(e.r, 0);
+  return roundCorners(P, R);
+}
+// Also gives where the lane would meet each station if it didn't turn in: which side of the bundle it runs on.
+// On a link too short for the bundle at full width, the whole bundle closes up together, keeping its order.
+function linkPts(L, a, b, off, half = Math.abs(off)) {
+  const sh = L.shapeAt.get(pairKey(a, b)), raw = sh.raw, [lo, hi] = a.id < b.id ? [a, b] : [b, a], cA = coverOf(lo), cB = coverOf(hi);
+  let pts = null;
+  for (let k = 1; k > 0 && !pts; k -= .25) {
+    if (half && (!lanePts(raw, half * k, half * k, cA, cB) || !lanePts(raw, -half * k, half * k, cA, cB))) continue;
+    pts = lanePts(raw, off * k, half * k, cA, cB);
+  }
+  if (!pts) pts = roundCorners(raw, R_IN);
+  const lane = off ? offsetPoly(raw, off) : raw, ends = [lane[0], lane.at(-1)];
+  return a.id > b.id ? { pts: pts.reverse(), ends: ends.reverse() } : { pts, ends };
 }
 
 // ---------- lines & paths ----------
@@ -853,7 +877,9 @@ function rebuildAll() {
     for (let i = 0; i < s.length - 1; i++) {
       const a = s[i], b = s[i + 1], arr = groups.get(gk(L, a, b)), idx = arr.indexOf(L);
       const { pts, ends } = linkPts(L, a, b, (idx - (arr.length - 1) / 2) * GAP, (arr.length - 1) / 2 * GAP);
-      segs.push({ a, b, pts, lane: ends, parts: wetParts(pts), hstamp: -1, holes: [] });
+      // a lane is dotted only where its link spends a bridge or tunnel, not where it just brushes a shore
+      const dry = !L.shapeAt.get(pairKey(a, b)).wet;
+      segs.push({ a, b, pts, lane: ends, parts: dry ? [{ pts, wet: false }] : wetParts(pts), hstamp: -1, holes: [] });
     }
     L.segs = segs;
     const sig = segs.map(g => g.pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')).join('|') + (L.loop ? 'L' : '');

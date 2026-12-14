@@ -1,8 +1,8 @@
 # Changes
 
-- Total changes: 61
+- Total changes: 64
 - Features: 30
-- Fixes: 31
+- Fixes: 34
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
 
@@ -69,3 +69,6 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 59 | 2026-12-13 | Feature | The train a carriage will join is outlined while the carriage is dragged. |
 | 60 | 2026-12-13 | Feature | While paused, clicking a line's colour tag at the bottom of the screen removes the line; its trains finish their trips first. |
 | 61 | 2026-12-13 | Feature | A train or carriage held over a line lies along it and turns a faded tint of the line it would join, so you can see which line it goes on before letting go. |
+| 62 | 2026-12-14 | Fix | Lines are less rounded: corners are tight arcs, and lines sharing a stretch curve round each bend together at an even spacing, instead of in wide, uneven curves. |
+| 63 | 2026-12-14 | Fix | Lanes no longer sweep in to stations in long S-curves. A lane that passes under a station runs straight through it (so two lines side by side never bend), and a lane further out turns in at 45° just before the station and back out after it. |
+| 64 | 2026-12-14 | Fix | A lane that only brushes a shoreline is no longer drawn with a stray bridge dot: lanes are dotted only where their link uses a bridge or tunnel. |
