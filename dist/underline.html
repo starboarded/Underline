@@ -183,6 +183,7 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
       <li><b>Drop a stop</b>Grab a link and drag it over either stop it joins. A middle stop drops out and the line closes up around it; at an end, the link comes loose and you carry on dragging it.</li>
       <li><b>Flip a bend</b>Grab a link and let go without adding or dropping a stop: the bend moves to the other end, and the links next to it adjust if they must.</li>
       <li><b>Bends and rivers</b>Lines turn at most 90° at a stop. Where a line has to double back, it turns 90° at the stop and its links bend in 45° steps to finish the turn. A link over water is drawn dotted and uses one tunnel or bridge, however many times it crosses; lines take a dry route whenever there is one. A line drawn hollow is passing a station it doesn't stop at.</li>
+      <li><b>Busy stations</b>Lines that share a stretch run side by side, each in its own lane, and keep their order along it. A station takes 4 lines at most; drop an interchange on it to make room for 6.</li>
       <li><b>Loops</b>Drag an end onto the line's first stop to close a loop. To open it, pull the loop's T toward the side that should come loose.</li>
       <li><b>Trains and upgrades</b>Trains stop only where riders get on or off, and at the ends of a line; elsewhere they run straight through. A train dropped on a line sets off toward an overcrowded station on it, or else the nearest one with riders waiting. Drag trains between lines, or off the network to put them away. Drag carriages onto trains and interchanges onto stations; a carriage dropped on a line joins that line's nearest train, outlined while you drag. Held over a line, a train or carriage lies along it in a faded tint of the line it would join. Grab a carriage behind a train to move it to another train, or drop it off the network to put it away; it uncouples at the next stop.</li>
       <li><b>Weeks</b>Every Monday brings a new train and a choice of two upgrades. Each city offers the same upgrades in the same weeks every game: new lines and crossings early, carriages and interchanges later, and up to 7 lines. A station left overcrowded too long ends the game. Space pauses.</li>
@@ -608,6 +609,18 @@ function noCross(S) {
   sfx('no'); toast(`No ${G.m.cross}s left`); flashItem('cross');
   if (drag && S) { drag.bad = S; drag.badPts = (G.tried || []).map(x => x.a.id > x.b.id ? x.s.pts.slice().reverse() : x.s.pts); }
 }
+// How many lines a station takes. Each line through a stop has its own lane, so none run on top of
+// another; past a few lanes the outer ones would have to bend in round the rest. An interchange's
+// larger ring has room for two more. Games saved with more keep their lines.
+const LINES_ST = 4, LINES_IX = 6;
+const linesAt = (S, L) => G.lines.reduce((n, M) => n + (M !== L && !M.closing && M.st.includes(S) ? 1 : 0), 0);
+const stationFull = (S, L) => linesAt(S, L) >= (S.ix ? LINES_IX : LINES_ST);
+function noRoom(S, pts) {
+  sfx('no');
+  if (S.ix) toast(`An interchange takes ${LINES_IX} lines at most`);
+  else { toast(`This station takes ${LINES_ST} lines at most; an interchange takes ${LINES_IX}`, 2600); flashItem('ix'); }
+  if (drag) { drag.bad = S; drag.badPts = pts || []; }
+}
 // The shape a line takes from station S toward a free point (the pointer), turning at most 90°
 // from the direction it arrives in, and keeping off the water where it can.
 function freeShape(S, P, inDir = -1, outDir = -1) {
@@ -622,55 +635,75 @@ function freeShape(S, P, inDir = -1, outDir = -1) {
 function leaveIdx(L, S, T) { const sh = L.shapeAt && L.shapeAt.get(pairKey(S, T)); return !sh ? -1 : S.id < T.id ? sh.seq[0] : m8(sh.seq.at(-1) + 4); }
 function arriveIdx(L, R, S) { const sh = L.shapeAt && L.shapeAt.get(pairKey(R, S)); return !sh ? -1 : R.id < S.id ? sh.seq.at(-1) : m8(sh.seq[0] + 4); }
 const leaveDir = (L, S, T) => DIR[Math.max(0, leaveIdx(L, S, T))];
-// A line in a bundle runs in its own lane between stops, and each link of a line starts and ends at the middle of
-// its stations, so a line can't break or jump where two of its links meet. A lane that passes under a station
-// (its middle within coverOf the station's) runs straight on, joined to the middle out of sight beneath it; a lane
-// further out turns 45° in to the middle and back out again, so its trains still pass under every station they
-// serve. Round a bend, a bundle's lanes are concentric arcs, the innermost of radius R_IN, so they keep their
-// spacing all the way round; the turns in and out of a station are arcs of radius R_IN too, and a join out of
-// sight under a station is a tight one (R_HID), so the lane stays straight right up to the station.
+// A line in a bundle runs in its own lane between stops. Where a line goes on through a stop, its lanes either side
+// meet under the station: where the two lanes cross, or beside the station's middle if it carries straight on in the
+// same lane. Where they can't meet under it (and at the ends of a line), each lane runs in to the station's middle.
+// A lane whose whole width fits under the station (its middle within coverOf the station's) runs straight on, joined
+// to the middle out of sight; a lane further out turns 45° in to the middle and back out again. Either way its trains
+// pass under every station they serve, and a line never breaks or jumps where two of its links meet. Round a bend, a
+// bundle's lanes are concentric arcs, the innermost of radius R_IN, so they keep their spacing all the way round; the
+// turns in and out of a station are arcs of radius R_IN too, and a join out of sight is a tight one (R_HID), so the
+// lane stays straight right up to the station. Outer lanes are drawn first, so one turning in passes under the
+// lanes inside it rather than over them.
 const R_IN = 10, R_HID = 2.5;
-const coverOf = S => S.ix ? ST_R + IX_PAD : ST_R;
+const coverOf = S => (S.ix ? ST_R + IX_PAD : ST_R) - LW / 2;
 // How far along from a station's middle a lane `b` to one side of it joins it: at 45° from further out than
 // cover; from within, steeply enough that the join stays under the station.
-const joinAt = (b, cover) => b >= cover ? b : Math.min(b, Math.sqrt(cover * cover - b * b) * .6);
-// The lane `off` to the right of link shape raw (station middle to station middle, the stations covering cA and cB),
-// in a bundle whose outermost lanes sit `half` either side of its middle. Null if the link is too short for it.
-function lanePts(raw, off, half, cA, cB) {
-  const rMid = R_IN + half;
-  if (!off) return roundCorners(raw, rMid);
-  const lane = offsetPoly(raw, off), n = lane.length;
+const joinAt = (b, cover) => b > cover ? b : Math.min(b, Math.sqrt(cover * cover - b * b) * .6);
+// The lane `off` to the right of link shape raw (station middle to station middle), in a bundle whose outermost lanes
+// sit `half` either side of its middle. Each end, A at raw's start and B at its end, is { cover } to run in to the
+// station's middle, or { pt } to stop at pt, a point on the line of the lane's end leg. Null if the link is too short.
+function lanePts(raw, off, half, A, B) {
+  const rMid = R_IN + half, lane = off ? offsetPoly(raw, off) : raw, n = lane.length;
+  const len = (P, i) => Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]);
   const find = (P, c, cover) => {                     // where a lane leaving c joins P: t along P's leg i
     for (let i = 0; i < P.length - 1; i++) {
-      const p = P[i], q = P[i + 1], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (l < 1e-6) continue;
+      const p = P[i], q = P[i + 1], l = len(P, i); if (l < 1e-6) continue;
       const ux = (q[0] - p[0]) / l, uy = (q[1] - p[1]) / l, a0 = (p[0] - c[0]) * ux + (p[1] - c[1]) * uy;
       const lat = Math.abs((c[0] - p[0]) * uy - (c[1] - p[1]) * ux), t = joinAt(lat, cover) - a0;
-      if (t <= l - .5) return { i, t: Math.max(0, t), l, r: lat < cover ? R_HID : R_IN };
+      if (t <= l - .5) return { i, t: Math.max(0, t), l, r: lat <= cover ? R_HID : R_IN };
     }
     return null;
   };
-  const s = find(lane, raw[0], cA), e = find(lane.slice().reverse(), raw[n - 1], cB);
+  const end = (P, c, X) => {
+    const l = len(P, 0);
+    if (X.pt) { const t = ((X.pt[0] - P[0][0]) * (P[1][0] - P[0][0]) + (X.pt[1] - P[0][1]) * (P[1][1] - P[0][1])) / (l || 1); return t < l - .5 ? { i: 0, t, l, q: X.pt } : null; }
+    return off ? find(P, c, X.cover) : { i: 0, t: 0, l, mid: true };
+  };
+  const s = end(lane, raw[0], A), e = end(lane.slice().reverse(), raw[n - 1], B);
   if (!s || !e) return null;
-  const ei = n - 2 - e.i, et = e.l - e.t;             // the far end's join, on leg ei, et along it
+  const ei = n - 2 - e.i, et = e.l - e.t;             // the far end, on leg ei, et along it
   if (ei < s.i || (ei === s.i && et < s.t + .5)) return null;
-  const on = (i, t) => { const p = lane[i], q = lane[i + 1], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; return [p[0] + (q[0] - p[0]) * t / l, p[1] + (q[1] - p[1]) * t / l]; };
-  const P = [raw[0], on(s.i, s.t)], R = [0, s.r];
+  const on = (i, t) => { const p = lane[i], q = lane[i + 1], l = len(lane, i) || 1; return [p[0] + (q[0] - p[0]) * t / l, p[1] + (q[1] - p[1]) * t / l]; };
+  const P = [], R = [];
+  if (s.q) { P.push(s.q); R.push(0); } else if (s.mid) { P.push(raw[0]); R.push(0); } else { P.push(raw[0], on(s.i, s.t)); R.push(0, s.r); }
   for (let k = s.i + 1; k <= ei; k++) { P.push(lane[k]); R.push([rMid - off, rMid + off]); }
-  P.push(on(ei, et), raw[n - 1]); R.push(e.r, 0);
+  if (e.q) { P.push(e.q); R.push(0); } else if (e.mid) { P.push(raw[n - 1]); R.push(0); } else { P.push(on(ei, et), raw[n - 1]); R.push(e.r, 0); }
   return roundCorners(P, R);
 }
-// Also gives where the lane would meet each station if it didn't turn in: which side of the bundle it runs on.
-// On a link too short for the bundle at full width, the whole bundle closes up together, keeping its order.
-function linkPts(L, a, b, off, half = Math.abs(off)) {
-  const sh = L.shapeAt.get(pairKey(a, b)), raw = sh.raw, [lo, hi] = a.id < b.id ? [a, b] : [b, a], cA = coverOf(lo), cB = coverOf(hi);
-  let pts = null;
-  for (let k = 1; k > 0 && !pts; k -= .25) {
-    if (half && (!lanePts(raw, half * k, half * k, cA, cB) || !lanePts(raw, -half * k, half * k, cA, cB))) continue;
-    pts = lanePts(raw, off * k, half * k, cA, cB);
+// On a link too short for its bundle at full width, the whole bundle closes up together, keeping its order: the
+// largest of 1, ¾, ½ and ¼ (else 0) times its spread at which its outermost lanes still fit between the stations.
+function bundleK(raw, half, A, B) {
+  for (let k = 1; k > 0; k -= .25) if (!half || (lanePts(raw, half * k, half * k, { cover: coverOf(A) }, { cover: coverOf(B) }) && lanePts(raw, -half * k, half * k, { cover: coverOf(A) }, { cover: coverOf(B) }))) return k;
+  return 0;
+}
+// Where a line's lanes on links K1 (into stop S) and K2 (out of it) can meet under S: where the two lanes cross, or
+// beside S's middle if the line carries straight on in the same lane. Null where they can't (lanes too far out, a
+// change of lane straight through, a turn of more than 90°): then both run in to S's middle.
+function laneMeet(K1, K2, S) {
+  const o1 = K1.off * K1.k, o2 = K2.off * K2.k, c = coverOf(S), r1 = K1.raw, r2 = K2.raw, p = r1[r1.length - 2], q = r2[1];
+  if (Math.abs(o1) > c || Math.abs(o2) > c) return null;
+  const l1 = Math.hypot(S.x - p[0], S.y - p[1]), l2 = Math.hypot(q[0] - S.x, q[1] - S.y);
+  if (l1 < 1e-6 || l2 < 1e-6) return null;
+  const ux = (S.x - p[0]) / l1, uy = (S.y - p[1]) / l1, vx = (q[0] - S.x) / l2, vy = (q[1] - S.y) / l2;
+  const ax = S.x - uy * o1, ay = S.y + ux * o1, bx = S.x - vy * o2, by = S.y + vx * o2, cr = ux * vy - uy * vx;
+  let M;
+  if (Math.abs(cr) < 1e-4) { if (ux * vx + uy * vy < 0 || Math.abs(o1 - o2) > .01) return null; M = [ax, ay]; }
+  else {
+    if (ux * vx + uy * vy < -1e-4) return null;
+    const t = ((bx - ax) * vy - (by - ay) * vx) / cr; M = [ax + ux * t, ay + uy * t];
   }
-  if (!pts) pts = roundCorners(raw, R_IN);
-  const lane = off ? offsetPoly(raw, off) : raw, ends = [lane[0], lane.at(-1)];
-  return a.id > b.id ? { pts: pts.reverse(), ends: ends.reverse() } : { pts, ends };
+  return Math.hypot(M[0] - S.x, M[1] - S.y) <= c ? M : null;
 }
 
 // ---------- lines & paths ----------
@@ -714,37 +747,51 @@ function headingAt(P, d) {
   const q = pointAt(P, d); return Math.atan2(q.ty, q.tx);
 }
 
-// For a link A->B (A has the lower id) shared by several lines: how far line L belongs on the
-// right-hand side of A->B. Positive = right. It looks at where L heads after B and where it comes
-// from before A (a couple of stops deep, with falling weight) so lines split without crossing.
-function sideScore(L, A, B) {
-  const st = L.st, n = st.length, ia = st.indexOf(A), ib = st.indexOf(B);
-  const step = L.loop ? ((ia + 1) % n === ib ? 1 : -1) : (ib === ia + 1 ? 1 : -1);
-  const at = i => L.loop ? st[((i % n) + n) % n] : st[i];
-  const fw = leaveDir(L, A, B), bk = leaveDir(L, B, A);
-  const rA = [-fw[1], fw[0]], rB = [bk[1], -bk[0]];
-  let score = 0;
-  const walk = (start, dirStep, r) => {
-    let w = 1, cur = st[start];
-    for (let k = 1; k <= 3; k++) {
-      const nx = at(start + dirStep * k);
-      if (!nx || nx === A || nx === B) break;
-      // the first leg out, plus the overall heading to the next stop: turning at a stop costs, so a line often
-      // carries straight on through a stop and only turns further along
-      const v = leaveDir(L, cur, nx), cx = nx.x - cur.x, cy = nx.y - cur.y, cl = Math.hypot(cx, cy) || 1;
-      score += w * (v[0] * r[0] + v[1] * r[1] + .5 * (cx * r[0] + cy * r[1]) / cl);
-      w *= .25; cur = nx;
+// The stop line L calls at after cur, going on away from prev (null at the end of the line).
+function nextStop(L, prev, cur) {
+  const st = L.st, n = st.length, i = st.indexOf(cur), at = j => L.loop ? st[((j % n) + n) % n] : st[j];
+  if (i < 0) return null;
+  if (at(i - 1) === prev) return at(i + 1) || null;
+  if (at(i + 1) === prev) return at(i - 1) || null;
+  return null;
+}
+// Of two lines sharing link A->B (A has the lower id), which belongs further right of A->B (positive: L1). Follow
+// both on past B, and back past A, while they keep sharing links, to the stop where they part: the one that turns
+// further right there going on, or comes in from further right coming back, takes the right, so they part without
+// crossing; the nearer parting decides. Lines that never part keep their G.lines order, read the way F (the bundle's
+// first line) runs, so they keep the same order all along the stretch they share.
+function laneCmp(L1, L2, A, B, F) {
+  const part = (from, to) => {
+    let prev = from, cur = to;
+    for (let k = 0; k < 64; k++) {
+      const n1 = nextStop(L1, prev, cur), n2 = nextStop(L2, prev, cur);
+      const s1 = n1 && L1.shapeAt.get(pairKey(cur, n1)), s2 = n1 && L2.shapeAt.get(pairKey(cur, n1));
+      if (n1 && n1 === n2 && s1 && s2 && s1.id === s2.id) {
+        prev = cur; cur = n1; if (cur === to) return null; continue;
+      }
+      if (!n1 && !n2) return null;
+      const d = DIR[Math.max(0, arriveIdx(L1, prev, cur))];
+      const turn = (L, nx) => {
+        if (!nx) return 0;
+        const v = leaveDir(L, cur, nx), cx = nx.x - cur.x, cy = nx.y - cur.y, cl = Math.hypot(cx, cy) || 1;
+        return d[0] * (v[1] + .5 * cy / cl) - d[1] * (v[0] + .5 * cx / cl);
+      };
+      const t = turn(L1, n1) - turn(L2, n2);
+      return Math.abs(t) > 1e-6 ? { t, k } : null;
     }
+    return null;
   };
-  walk(ib, step, rB);    // beyond B, continuing away from A
-  walk(ia, -step, rA);   // before A, back toward where the line came from
-  return score;
+  const f = part(A, B), b = part(B, A);
+  if (f && (!b || f.k <= b.k)) return Math.sign(f.t);
+  if (b) return -Math.sign(b.t);
+  const i = F.st.indexOf(A), n = F.st.length, runsAB = F.st[F.loop ? (i + 1) % n : i + 1] === B;
+  return (G.lines.indexOf(L1) - G.lines.indexOf(L2)) * (runsAB ? 1 : -1);
 }
 // A loop's one T: at the stop where it was closed, square to the line and pointing out of the bend,
 // snapped to the nearest 45°; placeStubs turns it further if that way is taken.
 function loopTee(L, segs) {
   const st = L.st, n = st.length, A = st[0];
-  const f = segs[0].pts[0], g = segs[segs.length - 1].pts.at(-1), bx = (f[0] + g[0]) / 2, by = (f[1] + g[1]) / 2;
+  const bx = A.x, by = A.y;
   const u1 = leaveDir(L, A, st[1]), u2 = leaveDir(L, A, st[n - 1]);
   let tx = u1[0] - u2[0], ty = u1[1] - u2[1], tl = Math.hypot(tx, ty);
   if (tl < .1) { tx = u1[0]; ty = u1[1]; tl = 1; }
@@ -866,21 +913,41 @@ function rebuildAll() {
   for (const L of act) { const s = seqOf(L); for (let i = 0; i < s.length - 1; i++) { const k = gk(L, s[i], s[i + 1]); if (!groups.has(k)) { groups.set(k, []); ends.set(k, s[i].id < s[i + 1].id ? [s[i], s[i + 1]] : [s[i + 1], s[i]]); } groups.get(k).push(L); } }
   for (const [k, arr] of groups) {
     if (arr.length < 2) continue;
-    const [A, B] = ends.get(k), sc = new Map(arr.map(L => [L, sideScore(L, A, B)]));
-    arr.sort((x, y) => (sc.get(x) - sc.get(y)) || (G.lines.indexOf(x) - G.lines.indexOf(y)));
+    const [A, B] = ends.get(k), F = arr.reduce((f, L) => G.lines.indexOf(L) < G.lines.indexOf(f) ? L : f);
+    arr.sort((x, y) => laneCmp(x, y, A, B, F));
   }
-  const stubs = [];
+  const stubs = [], kOf = new Map();
   for (const L of G.lines) {
     if (L.closing) continue;
     if (!valid(L)) { L.segs = []; L.hd = []; continue; }
-    const s = seqOf(L), segs = [];
+    // each link in the order the line runs: its shape that way, and its lane in that frame (right of travel)
+    const s = seqOf(L), K = [];
     for (let i = 0; i < s.length - 1; i++) {
-      const a = s[i], b = s[i + 1], arr = groups.get(gk(L, a, b)), idx = arr.indexOf(L);
-      const { pts, ends } = linkPts(L, a, b, (idx - (arr.length - 1) / 2) * GAP, (arr.length - 1) / 2 * GAP);
-      // a lane is dotted only where its link spends a bridge or tunnel, not where it just brushes a shore
-      const dry = !L.shapeAt.get(pairKey(a, b)).wet;
-      segs.push({ a, b, pts, lane: ends, parts: dry ? [{ pts, wet: false }] : wetParts(pts), hstamp: -1, holes: [] });
+      const a = s[i], b = s[i + 1], key = gk(L, a, b), arr = groups.get(key), sh = L.shapeAt.get(pairKey(a, b)), fw = a.id < b.id;
+      const off = (arr.indexOf(L) - (arr.length - 1) / 2) * GAP, half = (arr.length - 1) / 2 * GAP;
+      if (!kOf.has(key)) kOf.set(key, bundleK(sh.raw, half, fw ? a : b, fw ? b : a));
+      K.push({ a, b, sh, raw: fw ? sh.raw : sh.raw.slice().reverse(), off: fw ? off : -off, half, k: kOf.get(key) });
     }
+    // where the lanes either side of each stop the line goes on through meet (null: through its middle)
+    const m = K.length, nxt = i => i + 1 < m ? i + 1 : L.loop ? 0 : -1, prv = i => i > 0 ? i - 1 : L.loop ? m - 1 : -1;
+    const J = K.map(() => [null, null]);
+    for (let i = 0; i < m; i++) { const j = nxt(i); if (j >= 0) { const M = laneMeet(K[i], K[j], K[i].b); if (M) { J[i][1] = M; J[j][0] = M; } } }
+    const build = i => { const x = K[i]; return lanePts(x.raw, x.off * x.k, x.half * x.k, J[i][0] ? { pt: J[i][0] } : { cover: coverOf(x.a) }, J[i][1] ? { pt: J[i][1] } : { cover: coverOf(x.b) }); };
+    const P = K.map((_, i) => build(i)), redo = [];
+    for (let i = 0; i < m; i++) if (!P[i]) redo.push(i);
+    // where a meeting point is out of one lane's reach, both lanes run in to that stop's middle instead; a lane
+    // that still doesn't fit runs from middle to middle
+    while (redo.length) {
+      const i = redo.pop(), h = prv(i), j = nxt(i);
+      if (J[i][0]) { J[i][0] = null; if (h >= 0) { J[h][1] = null; if (!(P[h] = build(h))) redo.push(h); } }
+      if (J[i][1]) { J[i][1] = null; if (j >= 0) { J[j][0] = null; if (!(P[j] = build(j))) redo.push(j); } }
+      P[i] = build(i) || roundCorners(K[i].raw, R_IN);
+    }
+    const segs = K.map((x, i) => {
+      const pts = P[i], lane = x.off ? offsetPoly(x.raw, x.off) : x.raw;
+      // a lane is dotted only where its link spends a bridge or tunnel, not where it just brushes a shore
+      return { a: x.a, b: x.b, pts, lane: [lane[0], lane.at(-1)], off: Math.abs(x.off * x.k), parts: x.sh.wet ? wetParts(pts) : [{ pts, wet: false }], hstamp: -1, holes: [] };
+    });
     L.segs = segs;
     const sig = segs.map(g => g.pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')).join('|') + (L.loop ? 'L' : '');
     if (sig !== L.sig) { L.sig = sig; L.path = buildPath(L, segs); L.changed = true; }
@@ -1770,7 +1837,7 @@ function startDrag(p) {
   else if (h.kind === 'station') {
     if (freeColor() < 0) { toast('All lines are in use. Drag a line’s end to extend it.'); return; }
     if (G.inv.trains <= 0 && !G.trains.some(headingHome)) { toast('No spare trains: a new line needs one'); flashItem('train'); return; }
-    drag = { kind: 'new', S: h.S, ci: freeColor(), hover: h.S, p };
+    drag = { kind: 'new', S: h.S, ci: freeColor(), hover: h.S, p, full: stationFull(h.S) };
   } else if (h.kind === 'train') drag = { kind: 'train', T: h.T, p };
   else if (h.kind === 'lone') drag = { kind: 'lone', start: p, p };
   else if (h.kind === 'car') drag = { kind: 'car', T: h.T, start: p, p };
@@ -1791,7 +1858,9 @@ function moveDrag(p) {
     const S2 = hoverAt(d, p);
     if (S2 === d.hover) return;
     d.hover = S2;
+    if (d.full) { if (S2 !== d.S && !d.warned) { d.warned = true; noRoom(d.S); } return; }   // shown red from the start
     if (S2 && S2 !== d.S) {
+      if (stationFull(S2)) { noRoom(S2, [freeShape(d.S, S2)]); return; }
       if (!crossOK(null, [d.S, S2], false, new Map())) { noCross(S2); return; }
       const L = newLine([d.S, S2]);
       if (L) drag = { kind: 'extend', L, end: 'tail', hover: S2, p, fresh: true };
@@ -1814,6 +1883,10 @@ function moveDrag(p) {
       drag = { kind: 'done' }; return;
     }
     if (st.includes(S2)) return;
+    if (stationFull(S2, L)) {
+      const R = st.length > 1 ? (tail ? st[st.length - 2] : st[1]) : null;
+      noRoom(S2, [freeShape(endS, S2, R ? arriveIdx(L, R, endS) : -1)]); return;
+    }
     const next = tail ? [...st, S2] : [S2, ...st];
     if (!crossOK(L, next, false)) { noCross(S2); return; }
     if (tail) st.push(S2); else st.unshift(S2);
@@ -1871,6 +1944,7 @@ function segHover(S2) {
     d.changed = true; rebuildAll(); return;
   }
   if (st.includes(S2)) return;
+  if (stationFull(S2, L)) { noRoom(S2, [freeShape(d.a, S2), freeShape(S2, d.b)]); return; }
   const next = st.slice(); next.splice(ia + 1, 0, S2);
   if (!crossOK(L, next, L.loop)) { noCross(S2); return; }
   st.splice(ia + 1, 0, S2);
@@ -1896,8 +1970,8 @@ function endDrag(p) {
     if (L.st.length < 2) closeLine(L);
     else if (d.fresh && !firstTrain(L)) closeLine(L);
   } else if (d.kind === 'seg') {
-    if (!d.changed && d.L.st.includes(d.a) && d.L.st.includes(d.b)) {
-      // flip the bend: ask for the other shape; neighbours adapt if they must
+    if (!d.changed && !d.bad && d.L.st.includes(d.a) && d.L.st.includes(d.b)) {
+      // flip the bend: ask for the other shape; neighbours adapt if they must (not after a refused move)
       const L = d.L, k = pairKey(d.a, d.b), sh = L.shapeAt.get(k);
       if (!sh || !shapesOf(d.a, d.b).oneBend) return;   // dead straight: nothing to flip
       const had = L.flips.has(k), was = L.flips.get(k);
@@ -2209,22 +2283,24 @@ function render(now) {
   drawStatic();
   ctx.setTransform(DPR * s, 0, 0, DPR * s, DPR * cam.ox, DPR * cam.oy);
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  // lines
+  // lines: what is left of lines being taken away, the Ts at line ends, then every link, outer lanes first, so a
+  // lane turning in to a station passes under the lanes inside it rather than over them
+  const runs = [];
   for (const L of G.lines) {
     const col = COLORS[L.ci];
-    const act = drag && drag.kind === 'seg' && drag.L === L && drag.moved ? L.segs.find(sg => sg.a === drag.a && sg.b === drag.b) : null;
-    ctx.globalAlpha = L.closing ? .5 : 1;
     if (!valid(L)) { ctx.globalAlpha = L.closing ? .5 : .35; drawSegs(ghostSegs(L), col); ctx.globalAlpha = 1; continue; }
-    drawSegs(act ? L.segs.filter(sg => sg !== act) : L.segs, col);
-    if (act) { ctx.globalAlpha = .25; drawSegs([act], col); }
-    ctx.globalAlpha = 1;
-    if (!L.closing) for (const h of L.hd) {
+    const act = drag && drag.kind === 'seg' && drag.L === L && drag.moved ? L.segs.find(sg => sg.a === drag.a && sg.b === drag.b) : null;
+    for (const sg of L.segs) runs.push({ sg, col, a: sg === act ? .25 : 1 });
+    for (const h of L.hd) {
       if (drag && drag.kind === 'extend' && drag.L === L && drag.end === h.end) continue;
       const px = -h.uy * 9, py = h.ux * 9;
       ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(h.tx, h.ty); ctx.moveTo(h.tx + px, h.ty + py); ctx.lineTo(h.tx - px, h.ty - py);
       ctx.strokeStyle = CASE; ctx.lineWidth = LW + 3.2; ctx.stroke(); ctx.strokeStyle = col; ctx.lineWidth = LW; ctx.stroke();
     }
   }
+  runs.sort((x, y) => (y.sg.off || 0) - (x.sg.off || 0));
+  for (const r of runs) { ctx.globalAlpha = r.a; drawSegs([r.sg], r.col); }
+  ctx.globalAlpha = 1;
   drawDragUnder();
   // trains
   for (const T of G.trains) drawTrain(T);
@@ -2287,7 +2363,7 @@ function drawDragUnder() {
   if (d.bad && over === d.bad && d.badPts) { for (const pts of d.badPts) rubber(pts, null, true); return; }
   if (d.kind === 'new') {
     if (over === d.S) return;
-    rubber(freeShape(d.S, d.p), COLORS[d.ci]);
+    rubber(freeShape(d.S, d.p), COLORS[d.ci], d.full);
   } else if (d.kind === 'extend') {
     const L = d.L, st = L.st, S = endStation(L, d.end); if (!S || over === S) return;
     const R = st.length > 1 ? (d.end === 'tail' ? st[st.length - 2] : st[1]) : null;
@@ -2417,7 +2493,7 @@ window.addEventListener('pagehide', autosave);
 document.addEventListener('freeze', autosave);   // Chrome freezing a background tab, which may then be discarded
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
 window.UL = { menu() { if (!G) buildMenu(); }, get playing() { return !!G; }, saveStats, lifetime };
-window.__ul = { RULES, PACE, UNLOCK, get G() { return G; }, start: startCity, snapshot, restore, resumeSave, get saving() { return { superseded, staleOpen, editDue, seen: saveSeen === undefined ? 'unset' : saveSeen === null ? 'empty' : 'set' }; }, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned = Math.min(MAX_LINES, G.linesOwned + 1); else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, sideScore, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, updCam, viewF, teeParts, ghostSegs, addTrainAt, mkTrain, startDir, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, boardOK, nextOf, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
+window.__ul = { RULES, PACE, UNLOCK, get G() { return G; }, start: startCity, snapshot, restore, resumeSave, get saving() { return { superseded, staleOpen, editDue, seen: saveSeen === undefined ? 'unset' : saveSeen === null ? 'empty' : 'set' }; }, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned = Math.min(MAX_LINES, G.linesOwned + 1); else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, laneCmp, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, crossOK, updCam, viewF, teeParts, ghostSegs, addTrainAt, mkTrain, startDir, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, boardOK, nextOf, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
 })();
 
 </script>

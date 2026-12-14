@@ -1,8 +1,8 @@
 # Changes
 
-- Total changes: 64
-- Features: 30
-- Fixes: 34
+- Total changes: 70
+- Features: 31
+- Fixes: 39
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
 
@@ -72,3 +72,9 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 62 | 2026-12-14 | Fix | Lines are less rounded: corners are tight arcs, and lines sharing a stretch curve round each bend together at an even spacing, instead of in wide, uneven curves. |
 | 63 | 2026-12-14 | Fix | Lanes no longer sweep in to stations in long S-curves. A lane that passes under a station runs straight through it (so two lines side by side never bend), and a lane further out turns in at 45° just before the station and back out after it. |
 | 64 | 2026-12-14 | Fix | A lane that only brushes a shoreline is no longer drawn with a stray bridge dot: lanes are dotted only where their link uses a bridge or tunnel. |
+| 65 | 2026-12-14 | Fix | Lines sharing a stretch keep the same order along all of it, so they no longer swap lanes between stops and run over each other. The order is set by where each line goes once the stretch ends. |
+| 66 | 2026-12-14 | Fix | With three lines through a station, the middle one runs straight through and the outer two turn in at 45°, instead of all three bending. |
+| 67 | 2026-12-14 | Fix | A lane that fits under a station meets the lane it continues in under the station, instead of detouring through the centre and crossing its neighbours. |
+| 68 | 2026-12-14 | Fix | A lane turning in to a station is drawn beneath the lanes beside it, so their edges stay clean instead of being cut across. |
+| 69 | 2026-12-14 | Feature | A station takes 4 lines at most, and an interchange 6. A line dragged to a full station is refused with a red preview and a message; games saved with more keep their lines. |
+| 70 | 2026-12-14 | Fix | Letting go of a link after dragging it somewhere it couldn't go (no crossings left, or a full station) no longer flips its bend as well. |
