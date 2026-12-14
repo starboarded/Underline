@@ -1,8 +1,8 @@
 # Changes
 
-- Total changes: 75
-- Features: 32
-- Fixes: 43
+- Total changes: 78
+- Features: 34
+- Fixes: 44
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
 
@@ -83,3 +83,6 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 73 | 2026-12-14 | Fix | Links of different lines that run along the same corridor (parallel and close, not only those between the same two stops) are moved apart like lanes, so lines no longer run on top of each other. Of two leaving a stop the same way, the one that turns off first takes the side it turns to. |
 | 74 | 2026-12-14 | Fix | A link that is nearly straight runs dead straight, the small difference hidden under its stations, instead of making a little kink just beside a station. |
 | 75 | 2026-12-14 | Fix | A train standing at a stop, or crossing from one lane to the next under a station, faces the way its lanes run instead of turning partly sideways. |
+| 76 | 2026-12-14 | Fix | Stations no longer stand on white platforms or grow to cover their lanes: every station, and every interchange's ring, is drawn at its own size again. Riders, overcrowding rings, line-end T's and clicks go by that size too. |
+| 77 | 2026-12-14 | Feature | The lanes leaving a station the same way are centred on it. The middle ones run straight in; the outer pair of three at a station, and of four at an interchange, bend in by 45° with a tight corner where they reach the station's edge. They keep their full width, and wherever one passes over the lane beside it, that is hidden under the station. |
+| 78 | 2026-12-14 | Feature | At most 3 lines leave a station the same way, and 4 an interchange, in place of the limit of 4 lines per station (6 per interchange): a station now takes any number of lines in all. A line that would be one too many one way is routed out another way where it can be; where it can't, the edit is refused with a red preview and a message. Games saved with more keep them. |
