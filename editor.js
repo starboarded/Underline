@@ -304,6 +304,15 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 #ed .veil{z-index:3}
 #ed .linkbtn{border:0;background:none;padding:0;font:inherit;font-size:13px;font-weight:600;color:var(--blue);text-decoration:underline;cursor:pointer}
 #edCard .row{margin-top:6px}
+#edCard.wide{width:min(680px,calc(100vw - 24px));max-width:none}
+.edpickwrap{max-height:min(62vh,560px);overflow-y:auto;margin:0 -6px;padding:0 6px 4px}
+.edpickwrap .edlab{margin-top:10px}
+.edpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.edpick button{display:grid;gap:4px;padding:5px 5px 7px;border:1.5px solid var(--edge);border-radius:10px;background:#fff;cursor:pointer;font-weight:600;font-size:13.5px;text-align:left}
+.edpick button:hover,.edpick button:focus-visible{border-color:var(--ink)}
+.edpick canvas{width:100%;aspect-ratio:1.6;border-radius:6px;display:block}
+.edpick span{padding:0 3px}
+@media(max-width:520px){.edpick{grid-template-columns:repeat(2,1fr)}}
 .edhelp{max-height:min(60vh,520px);overflow-y:auto;margin:4px -4px 10px;padding:0 4px}
 .edhelp table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.35}
 .edhelp th{text-align:left;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);padding:12px 0 4px}
@@ -434,9 +443,9 @@ function open(rec, opts = {}) {
   if (b && b.at > (Date.parse(rec.updated_at || 0) || 0) && b.data) {
     modal(`<h2>Unsaved changes</h2><p>This device kept changes to ${esc(b.data.title || 'this city')} from ${new Date(b.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })} that were never saved.</p>
       <div class="row"><button class="btn pri" data-m="keep">Keep them</button><button class="btn" data-m="drop">Discard them</button></div>`, {
-      keep() { restoreBackup(b); }, drop() { ls.del(keyOf()); }
+      keep() { restoreBackup(b); }, drop() { ls.del(keyOf()); if (!rec.id && !rec.data) startPicker(); }
     });
-  }
+  } else if (!E.ro && !rec.id && !rec.data) startPicker();
 }
 function restoreBackup(b) {
   E.L = cleanLevel(b.data);
@@ -534,11 +543,36 @@ const TEMPLATES = {
   bay: ['A bay', () => { paintStroke([{ x: -1300, y: 560 }, { x: 1300, y: 560 }, { x: 1300, y: 800 }, { x: -1300, y: 800 }], 1, false, 'area'); paintStroke([{ x: -260, y: 600 }, { x: -320, y: 300 }, { x: -120, y: 120 }, { x: 160, y: 170 }, { x: 300, y: 380 }, { x: 240, y: 600 }], 1, false, 'area'); paintStroke([{ x: 30, y: 280 }, { x: 90, y: 330 }], 70, true); }],
   lakes: ['Lakes and islands', () => { paintStroke([{ x: -420, y: -120 }, { x: -330, y: -260 }, { x: -120, y: -230 }, { x: -60, y: -60 }, { x: -230, y: 30 }, { x: -400, y: 10 }], 1, false, 'area'); paintStroke([{ x: -240, y: -130 }, { x: -200, y: -110 }], 60, true); paintStroke([{ x: 330, y: 160 }, { x: 420, y: 260 }], 150); paintStroke([{ x: 620, y: -300 }, { x: 760, y: -360 }], 120); paintStroke([{ x: 120, y: -420 }, { x: 160, y: -360 }, { x: 230, y: -250 }], 40); }],
 };
-function applyTemplate(key) {
+function paintTemplate(key) {
   mx.setTransform(1, 0, 0, 1, 0, 0); mx.clearRect(0, 0, GW, GH);
   if (TEMPLATES[key]) TEMPLATES[key][1]();
   else { const m = K.maps().find(x => x.id === key); if (m) paintPolys(m.water); }
-  waterDone(); toast('Starting map in place. Undo brings back what you had.');
+}
+function applyTemplate(key, quiet) {
+  paintTemplate(key);
+  waterDone(); if (!quiet) toast('Starting map in place. Undo brings back what you had.');
+}
+// A new city opens with a choice of starting maps, each drawn small straight from the grid.
+function startPicker() {
+  const base = readGrid(), thumbs = {}, dpr = Math.min(2, window.devicePixelRatio || 1), TW = Math.round(150 * dpr), TH = Math.round(TW / 1.6);
+  const sx = (-PW / 2 - GX) / C, sy = (-PH / 2 - GY) / C;
+  const cities = K.CITY_ORDER.filter(id => K.maps().some(m => m.id === id)), keys = Object.keys(TEMPLATES).concat(cities);
+  for (const k of keys) {
+    paintTemplate(k);
+    const t = document.createElement('canvas'); t.width = TW; t.height = TH;
+    const x = t.getContext('2d'); x.drawImage(mc, sx, sy, PW / C, PH / C, 0, 0, TW, TH);
+    x.globalCompositeOperation = 'source-in'; x.fillStyle = K.WATER; x.fillRect(0, 0, TW, TH);
+    x.globalCompositeOperation = 'destination-over'; x.fillStyle = K.PAPER; x.fillRect(0, 0, TW, TH);
+    thumbs[k] = t;
+  }
+  writeGrid(base);
+  const btn = (k, label) => `<button data-m="${k}"><canvas data-k="${k}" width="${TW}" height="${TH}" aria-hidden="true"></canvas><span>${esc(label)}</span></button>`;
+  modal(`<h2>Start a new city</h2><p>Pick the water to start from. You can paint over any of it in the Water step, and change it whenever you like.</p>
+    <div class="edpickwrap"><span class="edlab">Layouts</span><div class="edpick">${Object.entries(TEMPLATES).map(([k, v]) => btn(k, v[0])).join('')}</div>
+    <span class="edlab">A city's water</span><div class="edpick">${cities.map(id => btn(id, K.cityName(id))).join('')}</div></div>`,
+    Object.fromEntries(keys.map(k => [k, () => { if (k !== 'blank') applyTemplate(k, true); }])));
+  for (const c of $e('edCard').querySelectorAll('canvas[data-k]')) c.getContext('2d').drawImage(thumbs[c.dataset.k], 0, 0);
+  $e('edCard').classList.add('wide');
 }
 
 // ---------- stations ----------
@@ -711,6 +745,8 @@ function stationsHTML() {
     h += '</div>';
   }
   h += `<span class="edlab">When week ${w} ends</span><p class="edsmall" style="margin:0 0 8px">Players get a new train and pick one of two upgrades${E.ro ? '' : ': choose which two'}.</p>${offerHTML(w)}`;
+  const most = E.L.start.lines + E.L.offers.slice(0, w - 1).filter(p => p.includes('L')).length;
+  if (E.L.offers[w - 1].includes('L') && most >= K.MAX_LINES) h += `<p class="edsmall">Players who took every new line before this have ${K.MAX_LINES} already, the most there can be; they're offered ${E.L.offers[w - 1].includes('C') ? 'an interchange' : 'a carriage'} in its place.</p>`;
   if (!E.ro) h += `<label class="edfield" style="margin-top:10px">Fill every week's upgrades like<select id="edOffCity"><option value="">Choose a city…</option>${K.CITY_ORDER.map(c => `<option value="${c}">${esc(K.cityName(c))}</option>`).join('')}</select></label>`;
   h += `<label class="edchk"><input type="checkbox" id="edLater"${E.showLater ? ' checked' : ''}> Show stations from later weeks</label>`;
   h += w < WEEKS ? `<button class="btn pri edwide" data-e="nextwk" style="margin-top:14px">Next: week ${w + 1}</button>` : nextBtn('details', 'Next: details');
@@ -788,7 +824,7 @@ function modal(html, acts) {
   $e('edCard').innerHTML = html; $e('edVeil').hidden = false;
   ($e('edCard').querySelector('.btn.pri') || $e('edCard').querySelector('button'))?.focus();
 }
-function closeModal() { $e('edVeil').hidden = true; $e('edCard').innerHTML = ''; modalActs = null; if (modalFrom && modalFrom.isConnected) modalFrom.focus(); }
+function closeModal() { $e('edVeil').hidden = true; $e('edCard').innerHTML = ''; $e('edCard').classList.remove('wide'); modalActs = null; if (modalFrom && modalFrom.isConnected) modalFrom.focus(); }
 function setStep(step, extra = {}) {
   if (!E) return;
   E.step = step; E.pts = []; E.drag = null;
@@ -982,6 +1018,7 @@ function onDown(e) {
   if (E.ptrs.size === 2) {      // two fingers: pan and pinch; whatever one finger had started is dropped
     if (E.stroke) { writeGrid(E.stroke.base); E.stroke = null; traceNow(); }
     if (E.drag) { const s = E.L.stations[E.drag.i]; if (s) { s.x = E.drag.ox; s.y = E.drag.oy; } E.drag = null; }
+    E.pendingAdd = false;
     const [a, b] = [...E.ptrs.values()];
     E.pan = { pinch: true, d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
     return;
@@ -1267,5 +1304,5 @@ function summary(data) {
 
 window.ULE = { open, close: () => close(true), preview, summary, validate: d => validate(d, maskOf(cleanLevel(d).water)), clean: cleanLevel, get open_() { return !!E; },
   // for tests
-  _: { encodeGrid, decodeGrid, vectorize, readGrid, writeGrid, get E() { return E; }, applyTemplate, problemAt, MIN_GAP } };
+  _: { encodeGrid, decodeGrid, vectorize, readGrid, writeGrid, get E() { return E; }, applyTemplate, problemAt, MIN_GAP, redraw } };
 })();

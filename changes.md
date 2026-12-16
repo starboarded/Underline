@@ -1,8 +1,8 @@
 # Changes
 
-- Total changes: 88
-- Features: 43
-- Fixes: 45
+- Total changes: 91
+- Features: 45
+- Fixes: 46
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
 
@@ -96,3 +96,6 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 86 | 2026-12-16 | Feature | Published cities appear in the main menu for everyone after the eight cities, with their author and unlock rule, their own leaderboard and saved games; the city is complete after its last planned station. They are kept in the browser so they show at once on the next visit. The Coming soon tile gives way to them. |
 | 87 | 2026-12-16 | Feature | Test games, from the city editor or the Admin screen, don't save, set bests, post scores or unlock cities, and end with a button back to the editor or the Admin screen. |
 | 88 | 2026-12-16 | Fix | City names, places and card lines are escaped wherever the menu, pause and results cards show them, so a name can't break the page. |
+| 89 | 2026-12-16 | Feature | A new city in the city editor opens with a choice of starting maps, each shown as a small preview: no water, a river, two rivers meeting, an estuary, a coastline, a bay, lakes and islands, or the water of any of the eight cities. |
+| 90 | 2026-12-16 | Feature | In the city editor's Stations step, a week that offers a new line says so when players who took every line before it already have 7, and which upgrade the game offers in its place. |
+| 91 | 2026-12-16 | Fix | In the city editor, a two-finger pinch that starts on an empty spot in the Stations step no longer leaves a station waiting to be added by the next tap. |
