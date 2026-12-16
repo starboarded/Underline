@@ -71,7 +71,7 @@ Scores live in a Supabase project of their own (not shared with any other app). 
 
 Anyone can read the leaderboards. Signed-in people can only write their own rows; the database enforces this with row level security, so the publishable key in `online.js` is safe to publish. Never put the secret (`service_role`) key in this repository.
 
-Scores are reported by the player's browser, so a determined player could send a made-up score. The database rejects Underline scores that are impossible for the length of the game (more than 2 × (days + 5)² riders) but cannot catch a plausible fake. To remove a score, delete its row in the Supabase table editor.
+Scores are reported by the player's browser, so a determined player could send a made-up score. The database rejects Underline scores that are impossible for the length of the game (more than 2 × (days + 5)² riders, or 6 × for a city from the city editor, which can start with more trains and stations) but cannot catch a plausible fake. To remove a score, delete its row in the Supabase table editor.
 
 A game is ranked by its score when the station overflowed; riders carried after continuing in relaxed mode don't count. A best set while signed out is uploaded the next time you sign in on that browser.
 

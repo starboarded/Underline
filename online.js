@@ -221,14 +221,20 @@ async function sync() {
   if (!user || !me) return false;
   flushStats();
   if (!await loadMine()) { note = OFFLINE; refresh(); return false; }
-  const rows = [];
+  const rows = [], made = [];
   for (const m of MAPS) {
     const r = ls.get('best.' + m.id);
     if (!r || !(r.score > 0) || !Number.isFinite(r.days) || (r.uid && r.uid !== user.id)) continue;
     claim(m.id);
-    if (!mine[m.id] || r.score > mine[m.id].score) rows.push(row(m.id, r.score, Math.floor(r.days)));
+    if (!mine[m.id] || r.score > mine[m.id].score) (m.custom ? made : rows).push(row(m.id, r.score, Math.floor(r.days)));
   }
-  const ok = await upload(rows);
+  let ok = await upload(rows);
+  // editor cities one at a time: one unpublished since (the database turns it away) mustn't hold up the rest
+  for (const x of made) {
+    const { error } = await sb.from('scores').upsert([x], { onConflict: 'player_id,game,level' });
+    if (error && !/unknown Underline city/.test(error.message || '')) ok = false;
+  }
+  if (made.length && ok) ok = await loadMine();
   note = ok ? '' : OFFLINE;
   if (last && last.status === 'noname' && ok) last.status = 'saved';
   refresh();
@@ -457,7 +463,8 @@ async function loadLevels() {
     for (const r of r2.data) had.set(r.id, { id: r.id, slug: r.slug, title: r.title, data: r.data, unlock_from: r.unlock_from, unlock_score: r.unlock_score, updated_at: r.updated_at, author: r.owner && r.owner.username });
   }
   const list = data.filter(r => had.has(r.id) && r.slug).map(r => ({ ...had.get(r.id), sort: r.sort })).sort((a, b) => (a.sort || 0) - (b.sort || 0));
-  ls.set('levels', list);
+  // kept for an instant menu next visit, unless it would crowd out saved games (the game drops it first when full)
+  if (JSON.stringify(list).length < 1500000) ls.set('levels', list); else try { localStorage.removeItem('underline.levels'); } catch (e) { /* storage unavailable */ }
   useLevels(list);
 }
 
@@ -489,7 +496,7 @@ let lvs = [];          // the cities on screen, own or (admins) everyone's
 function lvCard(r, mode) {
   const [cls, label] = stLabel(r), summary = window.ULE.summary(r.data), who = mode === 'admin' && r.owner ? ` · by ${esc(r.owner.username)}` : '';
   const when = r.status === 'submitted' && r.submitted_at ? 'submitted ' + ago(r.submitted_at) : r.status === 'published' && r.published_at ? 'published ' + ago(r.published_at) : 'saved ' + ago(r.updated_at);
-  const u = r.data && r.data.unlock, sug = u === null ? 'always open' : u && u.from ? `${u.score} riders in ${cityName(u.from)}` : '';
+  const u = window.ULE.clean(r.data).unlock, sug = u === null ? 'always open' : `${u.score} riders in ${cityName(u.from)}`;   // cleaned: data is whatever its editor sent
   const unl = r.status === 'published' ? (r.unlock_from ? `Opens after ${r.unlock_score} riders in ${esc(cityName(r.unlock_from))}.` : 'Always open.') : mode === 'admin' && sug ? `Suggested unlock: ${esc(sug)}.` : '';
   const b = (act, text, cls2 = '') => `<button class="btn${cls2}" data-ol="${act}" data-id="${r.id}">${text}</button>`;
   let btns = '';
@@ -560,9 +567,9 @@ async function openLevel(id, how) {
   if (!rec) { formMsg(id, `<p class="olerr" role="alert">Couldn't open it. Check your connection and try again.</p>`); return; }
   hide();
   if (how === 'admin') {
-    const u = rec.data && rec.data.unlock;
+    const u = window.ULE.clean(rec.data).unlock;
     window.ULE.open(rec, { readOnly: true, backLabel: 'Back to the city', onClose: () => backTo('admin'),
-      note: `<b>${esc(stLabel(rec)[1])}</b>, by ${esc(rec.owner || 'an editor')}. ${u === null ? 'Suggested: always open.' : u && u.from ? `Suggested unlock: ${u.score} riders in ${esc(cityName(u.from))}.` : ''} Look through each step and week; Test play tries it.` });
+      note: `<b>${esc(stLabel(rec)[1])}</b>, by ${esc(rec.owner || 'an editor')}. ${u === null ? 'Suggested: always open.' : `Suggested unlock: ${+u.score} riders in ${esc(cityName(u.from))}.`} Look through each step and week; Test play tries it.` });
   } else window.ULE.open(rec, ownOpts());
 }
 async function copyLevel(id) {
@@ -650,10 +657,10 @@ async function adminCities() {
 }
 function pubForm(id) {
   const r = lvById(id); if (!r) return;
-  const u = r.status === 'published' ? (r.unlock_from ? { from: r.unlock_from, score: r.unlock_score } : null) : r.data && r.data.unlock !== undefined ? r.data.unlock : { from: 'london', score: 300 };
+  const u = r.status === 'published' ? (r.unlock_from ? { from: r.unlock_from, score: r.unlock_score } : null) : window.ULE.clean(r.data).unlock;
   const cities = MAPS.filter(m => !m.custom);
   const f = formMsg(id, `<form class="lvpubf" data-id="${id}" novalidate><label>Opens<select name="from"><option value="">Always open</option>${cities.map(m => `<option value="${m.id}"${u && u.from === m.id ? ' selected' : ''}>After a score in ${esc(m.name)}</option>`).join('')}</select></label>
-    <label>Score<input type="number" name="score" min="1" max="100000" step="10" value="${u && u.score ? u.score : 300}"${u ? '' : ' disabled'}></label>
+    <label>Score<input type="number" name="score" min="1" max="100000" step="10" value="${u && +u.score > 0 ? Math.round(+u.score) : 300}"${u ? '' : ' disabled'}></label>
     <p class="olerr" role="alert"></p><div class="row"><button class="btn pri" type="submit">${r.status === 'published' ? 'Save' : 'Publish to the game'}</button><button class="btn" type="button" data-ol="lvcancel" data-id="${id}">Cancel</button></div></form>`);
   f.querySelector('select').addEventListener('change', e => { f.querySelector('[name=score]').disabled = !e.target.value; });
   f.querySelector('select').focus();

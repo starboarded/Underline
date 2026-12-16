@@ -1805,7 +1805,8 @@ const SAVE_KEY = 'underline.save';
 let saveSeen;            // undefined: nothing read or written yet in this game, so its first save may replace whatever is there
 let superseded = false, staleOpen = false, saveWarned = false, editDue = false, menuStale = false;
 function validSave(d) {
-  return !!d && d.v === 1 && MAPS.some(m => m.id === d.map) && [d.t, d.day, d.score].every(Number.isFinite) &&
+  const m = d && MAPS.find(x => x.id === d.map);
+  return !!d && d.v === 1 && !!m && (!m.custom || d.ver === m.ver) && [d.t, d.day, d.score].every(Number.isFinite) &&   // not a city its editor has changed since
     Array.isArray(d.stations) && Array.isArray(d.lines) && Array.isArray(d.trains);
 }
 function readSave() { const d = store.get('save'); return validSave(d) ? d : null; }
@@ -1819,8 +1820,9 @@ function writeSave(json) {
     if (json === null) localStorage.removeItem(SAVE_KEY);
     else {
       try { localStorage.setItem(SAVE_KEY, json); } catch (e) {
-        // storage full: clear the old save and the set-aside one to make room; put the old one back if that isn't enough
-        localStorage.removeItem(SAVE_KEY); localStorage.removeItem('underline.saveBad');
+        // storage full: clear the old save, the set-aside one and the copy of published editor cities (online.js loads
+        // them again) to make room; put the old save back if that isn't enough
+        localStorage.removeItem(SAVE_KEY); localStorage.removeItem('underline.saveBad'); localStorage.removeItem('underline.levels');
         try { localStorage.setItem(SAVE_KEY, json); } catch (e2) { if (cur !== null) try { localStorage.setItem(SAVE_KEY, cur); } catch (e3) { /* gone */ } throw e2; }
       }
     }
@@ -2694,7 +2696,7 @@ function drawPreview(c, m) {
 }
 const LOCK = '<svg class="lock" width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><rect x="1.5" y="7.5" width="13" height="9.5" rx="2" fill="currentColor"/><path d="M4.5 7.5V5a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
 function buildMenu() {
-  const g = $('#cities'), sv = readSave(), sm0 = sv && MAPS.find(m => m.id === sv.map), sm = sm0 && (!sm0.custom || sv.ver === sm0.ver) ? sm0 : null;   // not a changed editor city
+  const g = $('#cities'), sv = readSave(), sm = sv && MAPS.find(m => m.id === sv.map);
   menuStale = false;
   const resume = sm ? `<div class="cityc resume" data-resume="1"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">Resume ${esc(sm.name)}</span><span class="ct">Saved game${sv.relaxed ? ', relaxed' : ''}: week ${Math.floor(sv.day / 7) + 1}, ${DAYN[sv.day % 7]}</span><span class="blurb">${sv.score} riders so far on ${sv.lines.length} line${sv.lines.length === 1 ? '' : 's'}.</span>
     <span class="rbtns"><button class="btn pri" data-act="resume">Resume</button><button class="btn" data-act="restart">Restart</button></span></span></div>` : '';

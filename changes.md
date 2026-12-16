@@ -1,8 +1,8 @@
 # Changes
 
-- Total changes: 95
+- Total changes: 101
 - Features: 47
-- Fixes: 48
+- Fixes: 54
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
 
@@ -103,3 +103,9 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 93 | 2026-12-16 | Feature | `EDITOR_CITIES` in `game.js` chooses where published cities sit in the menu: `'mixed'` right after the eight cities (the default), or `'section'` under a heading of their own, "Made by players". |
 | 94 | 2026-12-16 | Fix | The city editor explains how to change a published city (an admin sends it back to its editor), and a save that is refused says to check you're signed in and still an editor. |
 | 95 | 2026-12-16 | Feature | The city editor's suggested unlock shows the eight cities' own unlock scores for comparison (Seattle's and Sydney's), taken from the game's unlock table. |
+| 96 | 2026-12-16 | Fix | Admin pages read an editor's suggested unlock only through the city editor's checks (on the city's card, in the Look through note and in the Publish form), so a city's stored data can't put HTML or script into an admin's page. |
+| 97 | 2026-12-16 | Fix | A saved game of a published city that its editor has changed since is refused on every way of loading it, including Load on the "Saved in another tab" card, not only on the main menu. |
+| 98 | 2026-12-16 | Fix | The copy of published cities kept in the browser is skipped when it would be very large, and is the first thing dropped when storage is full, so games keep saving. |
+| 99 | 2026-12-16 | Fix | Bests on cities from the city editor upload one at a time, so a city unpublished since can't stop other bests (on the eight cities, say) from reaching the leaderboards. |
+| 100 | 2026-12-16 | Fix | The database's check against made-up scores allows three times as many riders on cities from the city editor, which can start with more trains and have up to 90 stations, so real scores there aren't turned away. |
+| 101 | 2026-12-16 | Fix | A city that is unpublished or sent back gives up its place in the menu order and goes last when published again, so two published cities never share a place. |

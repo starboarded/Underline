@@ -58,7 +58,8 @@ begin
 
   -- Underline: eight cities, and the published cities from the city editor (levels.slug); meta.days is how
   -- many in-game days the run lasted. New stations and riders arrive at a bounded rate, so riders carried
-  -- stay well under 2 x (days + 5)^2 in any real game.
+  -- stay well under 2 x (days + 5)^2 in any real game; an editor's city can start with more trains and have
+  -- up to 90 stations, so it gets three times the room.
   if new.game = 'underline' then
     if new.level not in ('london', 'paris', 'newyork', 'hongkong', 'istanbul', 'sydney', 'seattle', 'budapest')
        and not exists (select 1 from public.levels l where l.slug = new.level and l.status = 'published') then
@@ -68,7 +69,7 @@ begin
       raise exception 'Underline scores need meta.days';
     end if;
     days := floor((new.meta ->> 'days')::numeric);
-    if days < 0 or days > 3650 or new.score > 2 * (days + 5) * (days + 5) then
+    if days < 0 or days > 3650 or new.score > (case when new.level like 'c-%' then 6 else 2 end) * (days + 5) * (days + 5) then
       raise exception 'implausible Underline score: % riders in % days', new.score, days;
     end if;
   end if;
@@ -447,7 +448,7 @@ begin
   if not public.is_admin() then
     raise exception 'only admins can send cities back' using errcode = '42501';
   end if;
-  update public.levels set status = 'draft', admin_note = nullif(left(trim(coalesce(p_note, '')), 1000), '')
+  update public.levels set status = 'draft', admin_note = nullif(left(trim(coalesce(p_note, '')), 1000), ''), sort = null
     where id = p_id and status in ('submitted', 'published')
     returning * into r;
   if r.id is null then
@@ -465,7 +466,7 @@ begin
   if not public.is_admin() then
     raise exception 'only admins can unpublish cities' using errcode = '42501';
   end if;
-  update public.levels set status = 'submitted' where id = p_id and status = 'published' returning * into r;
+  update public.levels set status = 'submitted', sort = null where id = p_id and status = 'published' returning * into r;   -- republished, it goes last
   if r.id is null then
     raise exception 'that city is not published' using errcode = '22023';
   end if;
