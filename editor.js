@@ -54,6 +54,11 @@ function cleanLevel(d) {
   L.water = Array.isArray(s.water) ? s.water.filter(r => Array.isArray(r) && r.length >= 6 && r.every(Number.isFinite)) : [];
   return L;
 }
+// The play-test result a city was saved with (see difficulty), if any.
+function savedDiff(s) {
+  const d = s && s.difficulty;
+  return d && typeof d.fp === 'string' && Number.isFinite(+d.score) && Number.isFinite(+d.days) ? { fp: d.fp.slice(0, 16), score: clamp(+d.score, 1, 10), days: clamp(+d.days, 0, 140) } : null;
+}
 
 // ---------- the water grid ----------
 // Water is painted on a grid of C-unit cells covering the whole map (the play area and the margin around it that
@@ -281,6 +286,22 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .edcheck li.err::before{background:#C2272D}
 .edcheck li.warn::before{background:#D99A1C}
 .edcheck button{grid-column:2;justify-self:start}
+.edcheck[hidden],.eddiffbox[hidden]{display:none}
+.edtabs{display:flex;gap:4px;margin:18px 0 2px;border-bottom:1.5px solid var(--edge)}
+.edtabs button{border:0;background:none;font:inherit;font-weight:650;font-size:13.5px;padding:7px 10px 8px;margin-bottom:-1.5px;border-bottom:2.5px solid transparent;color:var(--mute);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.edtabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink)}
+.edtabs span{font-size:11.5px;font-weight:700;border-radius:9px;padding:1px 6px;background:rgba(26,31,41,.08)}
+.edtabs span:empty{display:none}
+.edtabs span.easy,.eddiff.easy b{color:#1F7A45}.edtabs span.mid,.eddiff.mid b{color:#A86B00}.edtabs span.hard,.eddiff.hard b{color:#B4232A}
+.eddiffbox{padding-top:10px}
+.eddiff{display:grid;grid-template-columns:auto auto 1fr;align-items:baseline;gap:2px 4px}
+.eddiff b{font-size:40px;line-height:1;font-weight:750}
+.eddiff>span{font-size:15px;color:var(--mute);font-weight:650}
+.eddiff p{margin:0 0 0 10px;font-size:13px;line-height:1.35;align-self:center}
+.eddbars{display:flex;align-items:flex-end;gap:2px;height:44px;margin-top:4px}
+.eddbars i{flex:1;height:calc(var(--a) * 100%);min-height:2px;border-radius:2px 2px 0 0;background:rgba(26,31,41,.28)}
+.eddbars i.lost{background:#D99A1C}
+.eddaxis{display:flex;justify-content:space-between;font-size:11px;color:var(--mute);margin-top:2px}
 .edweeks{left:338px;right:64px;bottom:10px;display:flex;align-items:stretch;gap:3px;padding:6px;overflow-x:auto}
 .edweeks[hidden]{display:none}
 .edweeks .wk{flex:1 0 34px;min-width:34px;height:52px;border:0;border-radius:8px;background:transparent;display:grid;grid-template-rows:1fr auto;justify-items:center;align-items:end;padding:4px 0 3px;cursor:pointer;position:relative}
@@ -389,8 +410,10 @@ function build() {
     <div class="panel edzoom" role="group" aria-label="Zoom"><button class="iconbtn" data-e="zin" aria-label="Zoom in">${SVG.plus}</button><button class="iconbtn" data-e="zout" aria-label="Zoom out">${SVG.minus}</button><button class="iconbtn" data-e="zfit" aria-label="Fit the map">${SVG.fit}</button><button class="iconbtn" data-e="help" aria-label="Controls and shortcuts" title="Controls and shortcuts (?)"><b style="font-size:18px">?</b></button></div>
     <div class="edhint" id="edHint"></div>
     <div class="edtoast" id="edToast"></div>
-    <div class="veil" id="edVeil" hidden><div class="card" id="edCard" role="dialog" aria-modal="true"></div></div>`;
+    <div class="veil" id="edVeil" hidden><div class="card" id="edCard" role="dialog" aria-modal="true"></div></div>
+    <input type="file" id="edRefFile" accept="image/*" hidden>`;
   document.body.appendChild(root);
+  $e('edRefFile').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; refImport(f); });
   cv = $e('edc'); ctx = cv.getContext('2d');
   const bar = root.querySelector('.edbar');
   if (window.ResizeObserver) new ResizeObserver(() => root.style.setProperty('--edtop', Math.round(bar.getBoundingClientRect().bottom + 8) + 'px')).observe(bar);
@@ -425,7 +448,7 @@ function open(rec, opts = {}) {
   if (!rec.id && !rec.data) L.title = '';
   E = { rec: { ...rec }, opts, L, ro: !!opts.readOnly || (!!rec.status && rec.status !== 'draft'), step: 'water', week: 1, tool: 'brush', paint: 'water', size: 44, shape: 'circle', placeStart: true,
     showLater: false, sel: -1, hover: null, cam: null, water: L.water, p2d: null, mask: null, grid: null, hist: [], hi: -1, dirty: false, saving: false, savedLocal: false,
-    stroke: null, pts: [], drag: null, pan: null, ptrs: new Map(), space: false, live: true, needDraw: true, needTrace: false, lastTrace: 0 };
+    stroke: null, pts: [], drag: null, pan: null, ptrs: new Map(), space: false, live: true, needDraw: true, needTrace: false, lastTrace: 0, ref: null, refMove: false, refDrag: null, diff: null, diffRun: null, diffErr: '', dtab: 'checks' };
   const g = decodeGrid(rec.grid);
   if (g) writeGrid(g); else paintPolys(L.water);
   E.grid = readGrid();
@@ -441,11 +464,13 @@ function open(rec, opts = {}) {
   // unsaved changes kept on this device from last time
   const b = !E.ro && ls.get(keyOf());
   if (b && b.at > (Date.parse(rec.updated_at || 0) || 0) && b.data) {
+    refLoad();
     modal(`<h2>Unsaved changes</h2><p>This device kept changes to ${esc(b.data.title || 'this city')} from ${new Date(b.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })} that were never saved.</p>
       <div class="row"><button class="btn pri" data-m="keep">Keep them</button><button class="btn" data-m="drop">Discard them</button></div>`, {
-      keep() { restoreBackup(b); }, drop() { ls.del(keyOf()); if (!rec.id && !rec.data) startPicker(); }
+      keep() { restoreBackup(b); }, drop() { ls.del(keyOf()); if (!rec.id && !rec.data) { refRemove(); refStore('del', refKey(null)); startPicker(); } }
     });
-  } else if (!E.ro && !rec.id && !rec.data) startPicker();
+  } else if (!E.ro && !rec.id && !rec.data) { refStore('del', refKey(null)); startPicker(); }
+  else refLoad();
 }
 function restoreBackup(b) {
   E.L = cleanLevel(b.data);
@@ -573,6 +598,78 @@ function startPicker() {
     Object.fromEntries(keys.map(k => [k, () => { if (k !== 'blank') applyTemplate(k, true); }])));
   for (const c of $e('edCard').querySelectorAll('canvas[data-k]')) c.getContext('2d').drawImage(thumbs[c.dataset.k], 0, 0);
   $e('edCard').classList.add('wide');
+}
+
+// ---------- reference image ----------
+// A picture to trace the water over, such as a map screenshot. It stays on this device, in IndexedDB under the
+// city's id, and is never part of the city: not saved with it, not uploaded, not seen by admins or players.
+// E.ref: { img, blob, x, y (its centre), w, h (its size on the map), fitW (the width that fits the play area),
+// alpha, show }.
+const REF_MAX = 2400;
+let refDb = null;
+function refStore(mode, key, val) {
+  if (!window.indexedDB) return Promise.resolve(null);
+  if (!refDb) refDb = new Promise((ok, no) => { const r = indexedDB.open('underline-editor', 1); r.onupgradeneeded = () => r.result.createObjectStore('refs'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  return refDb.then(db => new Promise((ok, no) => {
+    const t = db.transaction('refs', mode === 'get' ? 'readonly' : 'readwrite'), st = t.objectStore('refs');
+    const q = mode === 'get' ? st.get(key) : mode === 'put' ? st.put(val, key) : st.delete(key);
+    q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error);
+  })).catch(() => { refDb = null; return null; });
+}
+const refKey = id => 'ref.' + (id || 'new');
+function refSave() {
+  const R = E && E.ref; if (!R) return;
+  const key = refKey(E.rec.id);
+  clearTimeout(refSave.t); refSave.t = setTimeout(() => refStore('put', key, { blob: R.blob, x: R.x, y: R.y, w: R.w, alpha: R.alpha, show: R.show }), 250);
+}
+async function decodeImage(blob) {
+  if (window.createImageBitmap) { try { return await createImageBitmap(blob); } catch (e) { /* try an img element */ } }
+  return new Promise((ok, no) => { const u = URL.createObjectURL(blob), im = new Image(); im.onload = () => { URL.revokeObjectURL(u); ok(im); }; im.onerror = () => { URL.revokeObjectURL(u); no(new Error('not an image')); }; im.src = u; });
+}
+function refPlace(img, blob, saved) {
+  const iw = img.width, ih = img.height, fitW = Math.min(PW, PH * iw / ih);
+  const w = saved && saved.w > 0 ? saved.w : fitW;
+  E.ref = { img, blob, x: saved ? +saved.x || 0 : 0, y: saved ? +saved.y || 0 : 0, w, h: w * ih / iw, fitW, alpha: saved ? clamp(+saved.alpha || .5, .1, 1) : .5, show: saved ? saved.show !== false : true };
+}
+async function refLoad() {
+  const e = E, rec = await refStore('get', refKey(e.rec.id));
+  if (E !== e || !rec || !rec.blob) return;
+  try { refPlace(await decodeImage(rec.blob), rec.blob, rec); } catch (err) { return; }
+  if (E !== e) return;
+  renderSide(); redraw();
+}
+async function refImport(file) {
+  if (!file || !E) return;
+  if (!/^image\//.test(file.type)) return toast('That file isn\'t an image: pick a PNG, JPEG or similar.');
+  const e = E;
+  let img; try { img = await decodeImage(file); } catch (err) { return toast('That image couldn\'t be opened: try a PNG or JPEG.'); }
+  let blob = file;
+  // big pictures are shrunk, so they draw quickly and fit in the browser's storage
+  if (Math.max(img.width, img.height) > REF_MAX || file.size > 6e6) {
+    const k = Math.min(1, REF_MAX / Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .88)) || file;
+    img = c;
+  }
+  if (E !== e) return;
+  refPlace(img, blob, null); E.refMove = false;
+  refSave(); renderSide(); redraw();
+  toast('Image added. Paint the water over it; it stays on this device only.', 3200);
+}
+function refRemove() {
+  if (!E || !E.ref) return;
+  E.ref = null; E.refMove = false; refStore('del', refKey(E.rec.id)); renderSide(); cursor(); redraw();
+}
+function refHTML() {
+  const R = E.ref;
+  const note = '<p class="edsmall">Trace over a map or a sketch. The image stays on this device: it isn\'t saved with the city or uploaded.</p>';
+  if (!R) return `<span class="edlab">Reference image</span><button class="btn edwide" data-e="refadd">Import an image…</button>${note}`;
+  return `<span class="edlab">Reference image</span>
+    <div class="edrow" style="margin-top:0"><label class="edchk" style="margin:0 6px 0 0"><input type="checkbox" id="edRefShow"${R.show ? ' checked' : ''}> Show</label><button class="btn" data-e="refmove" aria-pressed="${!!E.refMove}"${R.show ? '' : ' disabled'}>${E.refMove ? 'Done moving' : 'Move'}</button><button class="btn" data-e="refadd">Replace</button><button class="btn danger" data-e="refdel">Remove</button></div>
+    <label class="edlab" for="edRefA">Opacity<b id="edRefAV">${Math.round(R.alpha * 100)}%</b></label><input type="range" id="edRefA" min="10" max="100" step="5" value="${Math.round(R.alpha * 100)}">
+    <label class="edlab" for="edRefS">Size<b id="edRefSV">${Math.round(100 * R.w / R.fitW)}%</b></label><input type="range" id="edRefS" min="20" max="400" step="5" value="${Math.round(100 * R.w / R.fitW)}">
+    ${E.refMove ? '<p class="edsmall">Drag the map to move the image. Click Done moving to paint again.</p>' : ''}${note}`;
 }
 
 // ---------- stations ----------
@@ -711,6 +808,7 @@ function waterHTML() {
     <p class="edsmall" id="edToolHelp">${tool}</p>
     ${E.pts.length ? `<div class="edrow"><button class="btn pri" data-e="finish">Finish</button><button class="btn" data-e="cancelpts">Cancel</button></div>` : ''}
     ${E.tool !== 'area' ? `<label class="edlab" for="edSize">Width<b id="edSizeV">${E.size}</b></label><input type="range" id="edSize" min="8" max="200" step="2" value="${E.size}">` : ''}
+    ${refHTML()}
     <label class="edlab" for="edTpl">Start from</label>
     <select id="edTpl"><option value="">Choose a starting map…</option><optgroup label="Layouts">${Object.entries(TEMPLATES).map(([k, v]) => `<option value="${k}">${v[0]}</option>`).join('')}</optgroup><optgroup label="A city's water">${cities}</optgroup></select>
     <p class="edsmall">Replaces the water you have; Undo brings it back.</p>
@@ -749,6 +847,7 @@ function stationsHTML() {
   if (E.L.offers[w - 1].includes('L') && most >= K.MAX_LINES) h += `<p class="edsmall">Players who took every new line before this have ${K.MAX_LINES} already, the most there can be; they're offered ${E.L.offers[w - 1].includes('C') ? 'an interchange' : 'a carriage'} in its place.</p>`;
   if (!E.ro) h += `<label class="edfield" style="margin-top:10px">Fill every week's upgrades like<select id="edOffCity"><option value="">Choose a city…</option>${K.CITY_ORDER.map(c => `<option value="${c}">${esc(K.cityName(c))}</option>`).join('')}</select></label>`;
   h += `<label class="edchk"><input type="checkbox" id="edLater"${E.showLater ? ' checked' : ''}> Show stations from later weeks</label>`;
+  if (E.ref) h += `<label class="edchk"><input type="checkbox" id="edRefShow"${E.ref.show ? ' checked' : ''}> Show the reference image</label>`;
   h += w < WEEKS ? `<button class="btn pri edwide" data-e="nextwk" style="margin-top:14px">Next: week ${w + 1}</button>` : nextBtn('details', 'Next: details');
   return h;
 }
@@ -778,8 +877,9 @@ function detailsHTML() {
     <p class="edsmall" style="margin:0">How players should open this city. An admin decides when publishing it. ${unlockRef()}</p>
     <div class="seg" role="group" aria-label="Suggested unlock" style="margin-top:8px"><button data-unl="open" aria-pressed="${!L.unlock}"${d}>Always open</button><button data-unl="score" aria-pressed="${!!L.unlock}"${d}>After a score</button></div>
     ${L.unlock ? `<div class="edunl"><input type="number" id="edUnlScore" min="1" max="5000" step="10" value="${L.unlock.score}" aria-label="Score"${d}><select id="edUnlFrom" aria-label="City">${K.CITY_ORDER.map(c => `<option value="${c}"${L.unlock.from === c ? ' selected' : ''}>riders in ${esc(K.cityName(c))}</option>`).join('')}</select></div>` : ''}
-    <span class="edlab">Ready to submit?</span>
-    <ul class="edcheck" id="edCheck"></ul>
+    <div class="edtabs" role="tablist" aria-label="Before submitting"><button role="tab" data-dtab="checks" aria-selected="${E.dtab !== 'diff'}">Checks</button><button role="tab" data-dtab="diff" aria-selected="${E.dtab === 'diff'}">Difficulty <span id="edDiffChip"></span></button></div>
+    <ul class="edcheck" id="edCheck"${E.dtab === 'diff' ? ' hidden' : ''}></ul>
+    <div class="eddiffbox" id="edDiff"${E.dtab === 'diff' ? '' : ' hidden'}></div>
     ${E.ro ? '' : '<button class="btn pri edwide" data-e="submit" style="margin-top:14px">Submit for review</button>'}`;
 }
 function checkUI() {
@@ -787,7 +887,10 @@ function checkUI() {
   const { errors, warnings } = validate({ ...E.L, water: E.water }, E.mask);
   E.checks = [...errors, ...warnings];
   const li = (x, cls, i) => `<li class="${cls}"><span>${esc(x.msg)}</span>${x.go && !E.ro ? `<button class="linkbtn" data-go="${i}">Show me</button>` : ''}</li>`;
+  warnings.push(...diffWarnings()); E.checks = [...errors, ...warnings];
   box.innerHTML = errors.map((x, i) => li(x, 'err', i)).join('') + warnings.map((x, i) => li(x, 'warn', errors.length + i)).join('') + (errors.length ? '' : '<li>Ready: it can be submitted.</li>');
+  diffUI();
+  clearTimeout(checkUI.t); checkUI.t = setTimeout(runDiff, 600);
 }
 function weeksUI() {
   const box = $e('edWeeks'); if (E.step !== 'stations') return;
@@ -802,7 +905,8 @@ function weeksUI() {
 }
 function hint() {
   const el = $e('edHint'); let t = '', bad = false;
-  if (E.step === 'water' && !E.ro) {
+  if (E.refMove) t = 'Drag to move the image';
+  else if (E.step === 'water' && !E.ro) {
     if (E.pts.length) t = E.tool === 'river' ? `${plural(E.pts.length, 'point')}: double-click or press Enter to finish` : `${plural(E.pts.length, 'point')}: click the first point or press Enter to fill`;
   } else if (E.step === 'stations' && !E.ro && E.hover && !E.drag && !E.pan) {
     const h = stationAt(E.hover, visible);
@@ -816,7 +920,8 @@ function cursor() {
   let c = 'default';
   if (E.pan) c = 'grabbing';
   else if (E.space) c = 'grab';
-  else if (E.drag) c = 'grabbing';
+  else if (E.drag || E.refDrag) c = E.refDrag ? 'move' : 'grabbing';
+  else if (E.refMove && E.ref && E.ref.show) c = 'move';
   else if (E.step === 'water' && !E.ro) c = E.tool === 'brush' ? 'none' : 'crosshair';
   else if (E.step === 'stations' && E.hover) c = stationAt(E.hover, visible) >= 0 ? (E.ro ? 'pointer' : 'grab') : E.ro ? 'default' : 'copy';
   cv.style.cursor = c;
@@ -832,7 +937,7 @@ function modal(html, acts) {
 function closeModal() { $e('edVeil').hidden = true; $e('edCard').innerHTML = ''; $e('edCard').classList.remove('wide'); modalActs = null; if (modalFrom && modalFrom.isConnected) modalFrom.focus(); }
 function setStep(step, extra = {}) {
   if (!E) return;
-  E.step = step; E.pts = []; E.drag = null;
+  E.step = step; E.pts = []; E.drag = null; E.refMove = false;
   if (extra.week) E.week = extra.week;
   if (extra.sel !== undefined) E.sel = extra.sel;
   if (step !== 'stations' && extra.sel === undefined) E.sel = -1;
@@ -841,6 +946,185 @@ function setStep(step, extra = {}) {
   if (extra.focus) $e(extra.focus)?.focus();
   if (extra.sel >= 0) { const s = E.L.stations[extra.sel]; if (s) centerOn(s.x, s.y); }
   redraw();
+}
+
+// ---------- difficulty ----------
+// How hard a city is, found by play-testing it: the bot that tunes the eight cities (tools/difficulty.js) plays it
+// DIFF_GAMES times in a hidden copy of the game (index.html?sim in a frame, which keeps nothing), and the median
+// number of days its games last becomes a score from 1 to 10. The scale comes from the same bot on the eight
+// cities (DIFF_REF, median days): London is 3 and Sydney 8, and every 30% shorter game is about one point harder.
+// Good players last longer than the bot, but it ranks cities well, and its games are seeded, so a city always
+// gets the same score. Checked on 420 generated cities: scores from separate sets of just 3 games were within a
+// point of each other for 82% of them, and the same for 60%; 12 games agree more closely still.
+const DIFF_GAMES = 12, DIFF_MAX_DAYS = 140;
+const DIFF_REF = { london: 40.8, paris: 38.2, budapest: 40.1, seattle: 32.8, istanbul: 35.0, hongkong: 26.7, newyork: 24.6, sydney: 17.0 };
+const diffOf = days => clamp(3 + 5 / Math.log(DIFF_REF.london / DIFF_REF.sydney) * Math.log(DIFF_REF.london / Math.max(1, days)), 1, 10);
+const BOT = { K: 10, W8: 8, NEWC: 60, steal: 1, wL: 3, dL: .25, lineFull: 2, wX: 1, dX: .1, stuckX: 6, lowX: 1.5, wC: 1.5, dC: .15, wI: 1, dI: .12 };
+// A fingerprint of what play depends on, so a score is only shown for the city it was worked out for.
+function levelFp(L) {
+  const t = JSON.stringify([L.water, L.stations, L.offers, L.start, L.pace, L.speed, L.cross]);
+  let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(36);
+}
+// Which of the eight cities a score is closest to, in words.
+function diffWords(score) {
+  const r = Object.entries(DIFF_REF).map(([c, d]) => [c, diffOf(d)]).sort((a, b) => Math.abs(a[1] - score) - Math.abs(b[1] - score));
+  if (score < diffOf(DIFF_REF.london) - .7) return 'easier than London';
+  if (score > diffOf(DIFF_REF.sydney) + .7) return 'harder than Sydney';
+  return 'about as hard as ' + K.cityName(r[0][0]);
+}
+let simWin = null;
+function simFrame() {
+  if (simWin) return simWin;
+  simWin = new Promise((ok, no) => {
+    const f = document.createElement('iframe'), t = setTimeout(() => { simWin = null; f.remove(); no(new Error('the test game did not load')); }, 30000);
+    f.hidden = true; f.tabIndex = -1; f.setAttribute('aria-hidden', 'true'); f.title = 'Play-test';
+    f.src = new URL('index.html?sim=1', location.href).href;
+    f.onload = () => { const w = f.contentWindow; if (w && w.__ul && w.UL && w.UL.test) { clearTimeout(t); ok(w); } };
+    document.body.appendChild(f);
+  });
+  return simWin;
+}
+// One bot game of level L in the hidden game w, seeded; gives way every few milliseconds so the editor stays smooth.
+async function botGame(w, L, seed, live) {
+  let sd = seed >>> 0 || 1;
+  w.Math.random = () => { sd = sd + 0x6D2B79F5 | 0; let t = Math.imul(sd ^ sd >>> 15, 1 | sd); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const U = w.__ul, Ed = U.edit, P = BOT;
+  w.UL.test(L); const G = U.G; G.speed = 0;
+  const ok = (Ln, st, loop) => Ed.editOK(Ln, st, loop);
+  const D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const valid = Ln => !Ln.closing && Ln.st.length >= (Ln.loop ? 3 : 2);
+  const freeColors = () => { const used = new Set(G.lines.filter(l => !l.closing).map(l => l.ci)); let n = 0; for (let i = 0; i < G.linesOwned; i++) if (!used.has(i)) n++; return n; };
+  const trainsOn = Ln => G.trains.filter(t => t.line === Ln && !t.leaving).length;
+  const waitOn = Ln => Ln.st.reduce((n, x) => n + x.wait.length, 0);
+  let stuckAt = -1e9, t0 = performance.now();
+  const decide = () => {
+    const week = G.modal.week, stuck = G.t - stuckAt < 7 * 16, crossLeft = G.crossTotal - (G.usedX || 0);
+    const sc = c => c === 'line' ? P.wL - P.dL * week + (freeColors() === 0 ? P.lineFull : 0) : c === 'cross' ? P.wX - P.dX * week + (stuck ? P.stuckX : 0) + (crossLeft <= 0 ? P.lowX : 0) : c === 'carriage' ? P.wC + P.dC * week : P.wI + P.dI * week;
+    const pick = G.modal.choices.slice().sort((a, b) => sc(b) - sc(a))[0];
+    if (pick === 'cross') stuckAt = -1e9;
+    const btn = w.document.querySelector(`.choice[data-c="${pick}"]`);
+    if (btn) btn.click(); else G.modal = null;
+  };
+  const spareTrain = () => { if (G.inv.trains > 0) return 'inv'; if (!P.steal) return null; const Ln = G.lines.filter(valid).sort((a, b) => trainsOn(b) - trainsOn(a))[0]; return Ln && trainsOn(Ln) >= 2 ? Ln : null; };
+  for (let sec = 0; sec < DIFF_MAX_DAYS * 16 && !G.over; sec++) {
+    if (performance.now() - t0 > 12) { await new Promise(r => setTimeout(r)); t0 = performance.now(); if (!live() || U.G !== G) return null; }
+    const lines = G.lines.filter(valid);
+    for (const S of G.stations.slice().sort((a, b) => b.wait.length - a.wait.length)) {
+      if (G.lines.some(l => valid(l) && l.st.includes(S))) continue;
+      let best = null;
+      const consider = (c, can, f) => { if ((!best || c < best.c) && can()) best = { c, f }; };
+      for (const Ln of lines) {
+        const pen = P.K * Ln.st.length + P.W8 * waitOn(Ln) / Math.max(1, trainsOn(Ln));
+        if (!Ln.loop) for (const tail of [true, false]) {
+          const e = tail ? Ln.st[Ln.st.length - 1] : Ln.st[0], st = tail ? [...Ln.st, S] : [S, ...Ln.st];
+          consider(D(e, S) + pen, () => ok(Ln, st, false), () => { tail ? Ln.st.push(S) : Ln.st.unshift(S); Ed.rebuildAll(); });
+        }
+        for (let i = 0; i < Ln.st.length - (Ln.loop ? 0 : 1); i++) {
+          const a = Ln.st[i], b = Ln.st[(i + 1) % Ln.st.length], st = Ln.st.slice(); st.splice(i + 1, 0, S);
+          consider(D(a, S) + D(S, b) - D(a, b) + pen, () => ok(Ln, st, Ln.loop), () => { Ln.st.splice(i + 1, 0, S); Ed.rebuildAll(); });
+        }
+      }
+      const spare = freeColors() > 0 ? spareTrain() : null;
+      if (spare) {
+        const near = G.stations.filter(x => x !== S).sort((a, b) => (D(a, S) + (a.shape === S.shape ? 80 : 0)) - (D(b, S) + (b.shape === S.shape ? 80 : 0)));
+        for (const N of near.slice(0, 4)) {
+          const c0 = D(N, S) + P.NEWC;
+          consider(c0, () => ok(null, [S, N], false), () => {
+            const Ln = Ed.newLine([S, N]); if (!Ln) return;
+            if (spare === 'inv') { G.trains.push(Ed.mkTrain(Ln, 0)); G.inv.trains--; }
+            else { const T = G.trains.filter(t => t.line === spare && !t.leaving).sort((a, b) => a.pax.length - b.pax.length)[0]; if (T) T.leaving = { line: Ln, x: S.x, y: S.y }; }
+          });
+          if (best && best.c === c0) break;
+        }
+      }
+      if (best) best.f(); else if (G.t - S.born > 3) stuckAt = G.t;
+    }
+    const load = Ln => waitOn(Ln) / (1 + trainsOn(Ln));
+    while (G.inv.trains > 0) { const Ln = G.lines.filter(valid).sort((a, b) => load(b) - load(a))[0]; if (!Ln) break; Ed.addTrainAt(Ln, Ln.st[Math.floor(Ln.st.length / 2)]); G.inv.trains--; }
+    while (G.inv.cars > 0 && G.trains.length) { const T = G.trains.filter(t => !t.leaving).sort((a, b) => waitOn(b.line) / (1 + b.cars) - waitOn(a.line) / (1 + a.cars))[0]; if (!T) break; T.cars++; G.inv.cars--; }
+    while (G.inv.ix > 0) {
+      const nl = S => G.lines.filter(l => valid(l) && l.st.includes(S)).length;
+      const S = G.stations.filter(x => !x.ix).sort((a, b) => (b.wait.length + 3 * nl(b)) - (a.wait.length + 3 * nl(a)))[0];
+      if (!S) break; S.ix = true; G.inv.ix--; G.routesDirty = true;
+    }
+    for (let i = 0; i < 30 && !G.over; i++) { if (G.modal) decide(); U.step(1 / 30); }
+  }
+  const OS = G.over && G.over.S, days = G.over ? G.t / 16 : DIFF_MAX_DAYS;
+  return { days, lost: G.over ? Math.min(WEEKS, Math.floor(days / 7) + 1) : 0, unreached: !!OS && !G.lines.some(l => valid(l) && l.st.includes(OS)) };
+}
+// Play-tests the open city (unless it's already been done for this version of it) and shows how it went.
+function diffNeeded() { const fp = levelFp({ ...E.L, water: E.water }); return E.diff && E.diff.fp === fp ? null : fp; }
+async function runDiff() {
+  if (!E || E.diffRun) return;
+  const fp = diffNeeded(); if (!fp) return;
+  const L = JSON.parse(JSON.stringify({ ...E.L, water: E.water })), e = E;
+  if (L.stations.length < 2) return;
+  const run = E.diffRun = { fp, done: 0 }, live = () => E === e && E.diffRun === run && diffNeeded() === fp;
+  diffUI();
+  let w; try { w = await simFrame(); } catch (err) { if (E === e) { E.diffRun = null; E.diffErr = 'The play-test couldn\'t start here.'; diffUI(); } return; }
+  const games = [];
+  for (let k = 0; k < DIFF_GAMES; k++) {
+    let g; try { g = await botGame(w, L, 1000 + k, live); } catch (err) { g = null; console.warn('Underline: a play-test game failed', err); if (!live()) break; continue; }
+    if (!g || !live()) break;
+    games.push(g); run.done = k + 1; diffUI();
+  }
+  if (E !== e) return;
+  E.diffRun = null;
+  if (games.length === DIFF_GAMES && diffNeeded() === fp) {
+    const days = games.map(g => g.days).sort((a, b) => a - b), m = days.length >> 1, med = days.length % 2 ? days[m] : (days[m - 1] + days[m]) / 2;
+    const lost = Array(WEEKS).fill(0), unreached = Array(WEEKS).fill(0);
+    for (const g of games) if (g.lost) { lost[g.lost - 1]++; if (g.unreached) unreached[g.lost - 1]++; }
+    E.diff = { fp, score: Math.round(diffOf(med) * 10) / 10, days: Math.round(med * 10) / 10, lost, unreached };
+    E.diffErr = '';
+  }
+  diffUI(); checkUI();
+  if (diffNeeded()) setTimeout(runDiff, 400);     // changed while it ran
+}
+// What the play-test found too hard: the whole city, and weeks where many test games were lost.
+function diffWarnings() {
+  const d = E && E.diff; if (!d || diffNeeded()) return [];
+  const out = [], n = DIFF_GAMES, per = w => E.L.stations.filter(s => s.week === w && !s.start).length;
+  if (d.score >= 8.5) out.push({ msg: `This city looks very hard (${Math.round(d.score)}/10): the test games lasted about ${plural(Math.max(1, Math.round(d.days / 7)), 'week')}, less than Sydney's. Fewer stations early, more trains or crossings at the start, or a calmer pace would help.`, go: { step: 'details', tab: 'diff' } });
+  let alive = n;
+  for (let w = 1; w <= WEEKS; w++) {
+    const l = d.lost[w - 1];
+    if (l >= 3 && l / alive >= .4 && (w <= 3 || per(w) >= 5)) {
+      const why = d.unreached[w - 1] >= Math.ceil(l / 2) ? ' at stations no line could reach: more crossings before then would help'
+        : per(w) >= 5 ? `: it brings ${plural(per(w), 'new station')}` : w === 1 ? ': try fewer stations at the start or more trains' : '';
+      out.push({ msg: `Week ${w} seems too hard: ${l} of the ${alive} test games still going were lost in it${why}.`, go: { step: 'stations', week: w } });
+    }
+    alive -= l;
+  }
+  return out;
+}
+function diffHTML() {
+  const d = E.diff, fresh = d && !diffNeeded(), run = E.diffRun;
+  let h = '';
+  if (fresh) {
+    const sc = Math.round(d.score), n = DIFF_GAMES, cls = sc >= 8 ? 'hard' : sc >= 5 ? 'mid' : 'easy';
+    let alive = n; const bars = d.lost.map((l, i) => { const a = alive; alive -= l; return `<i class="${l ? 'lost' : ''}" style="--a:${a / n}" title="Week ${i + 1}: ${a} of ${n} test games going${l ? `, ${l} lost` : ''}"></i>`; }).join('');
+    h += `<div class="eddiff ${cls}"><b>${sc}</b><span>/10</span><p><strong>${diffWords(d.score)}</strong><br>Test games lasted about ${plural(Math.max(1, Math.round(d.days / 7)), 'week')} (${Math.round(d.days)} days) on average.</p></div>
+      <span class="edlab">Test games still going, week by week</span><div class="eddbars" aria-hidden="true">${bars}</div><div class="eddaxis"><span>Week 1</span><span>Week 20</span></div>`;
+  }
+  if (run) h += `<p class="edsmall">${fresh ? '' : d ? 'The city has changed: ' : ''}Play-testing… ${run.done} of ${DIFF_GAMES} games.</p>`;
+  else if (!fresh && E.diffErr) h += `<p class="edsmall ederr">${esc(E.diffErr)}</p><button class="btn" data-e="diffrun">Try again</button>`;
+  else if (!fresh && E.L.stations.length < 2) h += '<p class="edsmall">Add at least two stations, and the city is play-tested here.</p>';
+  else if (!fresh) h += `<p class="edsmall">Not play-tested since the last change.</p><button class="btn" data-e="diffrun">Play-test it</button>`;
+  h += `<p class="edsmall">A simple bot plays the city ${DIFF_GAMES} times. Scores use the same bot on the eight cities: London is ${Math.round(diffOf(DIFF_REF.london))}, Hong Kong ${Math.round(diffOf(DIFF_REF.hongkong))}, Sydney ${Math.round(diffOf(DIFF_REF.sydney))}. Good players last longer than the bot, but it ranks cities well.</p>`;
+  return h;
+}
+function diffUI() {
+  if (!E) return;
+  const box = $e('edDiff'), chip = $e('edDiffChip');
+  if (box && !box.hidden) box.innerHTML = diffHTML();
+  if (chip) { const d = E.diff, fresh = d && !diffNeeded(); chip.textContent = fresh ? Math.round(d.score) + '/10' : E.diffRun ? '…' : ''; chip.className = fresh ? (d.score >= 8 ? 'hard' : d.score >= 5 ? 'mid' : 'easy') : ''; }
+}
+// The score saved with the city for admins' lists, when it's still for this version of the city.
+function storedDiff(data) {
+  const L = cleanLevel(data), d = data && data.difficulty;
+  if (!d || typeof d !== 'object' || d.fp !== levelFp(L) || !Number.isFinite(+d.score)) return null;
+  return { score: clamp(Math.round(+d.score), 1, 10), words: diffWords(clamp(+d.score, 1, 10)) };
 }
 
 // ---------- events ----------
@@ -852,7 +1136,9 @@ function onClick(e) {
   if (d.step) return setStep(d.step);
   if (d.act !== undefined) { const a = (E.opts.actions || [])[+d.act]; if (a) a.run(E.rec, api); return; }
   if (d.week) { E.week = +d.week; E.sel = -1; renderSide(); weeksUI(); redraw(); return; }
-  if (d.go !== undefined) { const x = E.checks && E.checks[+d.go]; if (x && x.go) setStep(x.go.step, x.go); return; }
+  if (d.go !== undefined) { const x = E.checks && E.checks[+d.go]; if (x && x.go) { if (x.go.tab) E.dtab = x.go.tab; setStep(x.go.step, x.go); } return; }
+  if (d.dtab) { E.dtab = d.dtab; for (const b of root.querySelectorAll('[data-dtab]')) b.setAttribute('aria-selected', String(b.dataset.dtab === E.dtab)); $e('edCheck').hidden = E.dtab === 'diff'; $e('edDiff').hidden = E.dtab !== 'diff'; diffUI(); return; }
+  if (d.e === 'diffrun') { E.diffErr = ''; runDiff(); return; }
   if (E.ro && !['close', 'try', 'withdraw', 'prevwk', 'nextwk', 'zin', 'zout', 'zfit', 'help'].includes(d.e)) return;
   if (d.paint) { E.paint = d.paint; renderSide(); return; }
   if (d.tool) { E.tool = d.tool; E.pts = []; renderSide(); hint(); cursor(); redraw(); return; }
@@ -885,6 +1171,9 @@ function onClick(e) {
     case 'later': return reorder(E.sel, 1);
     case 'finish': return finishShape();
     case 'cancelpts': E.pts = []; renderSide(); hint(); redraw(); return;
+    case 'refadd': return $e('edRefFile').click();
+    case 'refdel': return refRemove();
+    case 'refmove': E.refMove = !E.refMove && !!E.ref; E.pts = []; renderSide(); hint(); cursor(); redraw(); return;
   }
 }
 function toggleOffer(k) {
@@ -901,6 +1190,8 @@ function onInput(e) {
   else if (t.id === 'edRegion') { E.L.region = t.value.slice(0, 40); changed(); }
   else if (t.id === 'edBlurb') { E.L.blurb = t.value.slice(0, 160); changed(); }
   else if (t.id === 'edSize') { E.size = +t.value; $e('edSizeV').textContent = E.size; redraw(); }
+  else if (t.id === 'edRefA' && E.ref) { E.ref.alpha = +t.value / 100; $e('edRefAV').textContent = t.value + '%'; refSave(); redraw(); }
+  else if (t.id === 'edRefS' && E.ref) { const R = E.ref, k = R.h / R.w; R.w = R.fitW * +t.value / 100; R.h = R.w * k; $e('edRefSV').textContent = t.value + '%'; refSave(); redraw(); }
   else if (t.id === 'edUnlScore') { const v = Math.round(+t.value); if (v >= 1 && v <= 5000) { E.L.unlock.score = v; changed(); } }
 }
 function onChange(e) {
@@ -910,6 +1201,7 @@ function onChange(e) {
   else if (t.id === 'edUnlFrom') { E.L.unlock.from = t.value; commit(); checkUI(); }
   else if (t.id === 'edTpl') { const v = t.value; t.value = ''; if (v) applyTemplate(v); }
   else if (t.id === 'edLater') { E.showLater = t.checked; redraw(); }
+  else if (t.id === 'edRefShow' && E.ref) { E.ref.show = t.checked; if (!t.checked) E.refMove = false; refSave(); if (E.step === 'water') renderSide(); cursor(); redraw(); }
   else if (t.id === 'edSelWeek' && E.sel >= 0) {
     const s = E.L.stations[E.sel], w = +t.value;
     if (w !== 1) s.start = false;
@@ -1023,7 +1315,7 @@ function onDown(e) {
   if (E.ptrs.size === 2) {      // two fingers: pan and pinch; whatever one finger had started is dropped
     if (E.stroke) { writeGrid(E.stroke.base); E.stroke = null; traceNow(); }
     if (E.drag) { const s = E.L.stations[E.drag.i]; if (s) { s.x = E.drag.ox; s.y = E.drag.oy; } E.drag = null; }
-    E.pendingAdd = false;
+    E.pendingAdd = false; E.refDrag = null;
     const [a, b] = [...E.ptrs.values()];
     E.pan = { pinch: true, d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
     return;
@@ -1033,6 +1325,7 @@ function onDown(e) {
   if (e.button !== 0) return;
   const p = world(e); E.hover = p;
   E.down = { x: e.clientX, y: e.clientY, t: performance.now() };
+  if (E.refMove && E.ref && E.ref.show && !E.ro) { E.refDrag = { x: p.x, y: p.y, ix: E.ref.x, iy: E.ref.y }; cursor(); return; }
   if (E.step === 'water' && !E.ro) {
     if (E.tool === 'brush') {
       E.stroke = { base: readGrid(), pts: [p], land: E.paint === 'land' };
@@ -1069,6 +1362,7 @@ function onMove(e) {
   }
   if (E.pan) { E.cam.ox += e.clientX - E.pan.x; E.cam.oy += e.clientY - E.pan.y; E.pan.x = e.clientX; E.pan.y = e.clientY; redraw(); return; }
   const p = world(e); E.hover = p;
+  if (E.refDrag) { const D = E.refDrag; E.ref.x = D.ix + p.x - D.x; E.ref.y = D.iy + p.y - D.y; redraw(); return; }
   if (E.stroke) {
     const q = E.stroke.pts[E.stroke.pts.length - 1];
     if (Math.hypot(p.x - q.x, p.y - q.y) * E.cam.s > 1.5) {
@@ -1093,6 +1387,8 @@ function onUp(e) {
   E.ptrs.delete(e.pointerId);
   if (E.pan) { if (E.pan.pinch && E.ptrs.size) return; if (!E.ptrs.size) E.pan = null; cursor(); return; }
   const p = world(e);
+  if (E.refDrag) { E.refDrag = null; refSave(); cursor(); return; }
+  if (E.refMove) return;
   if (E.stroke) { E.stroke = null; waterDone(); return; }
   if (E.drag) {
     const D = E.drag, s = E.L.stations[D.i]; E.drag = null;
@@ -1119,6 +1415,7 @@ function onCancel(e) {
   E.ptrs.delete(e.pointerId);
   if (E.stroke) { writeGrid(E.stroke.base); E.stroke = null; traceNow(); }
   if (E.drag) { const s = E.L.stations[E.drag.i]; if (s) { s.x = E.drag.ox; s.y = E.drag.oy; } E.drag = null; }
+  if (E.refDrag) { E.refDrag = null; refSave(); }
   if (!E.ptrs.size) E.pan = null;
   E.pendingAdd = false; redraw();
 }
@@ -1156,6 +1453,11 @@ function draw() {
   } else if (E.p2d) {
     c.fillStyle = K.WATER; c.fill(E.p2d, 'evenodd');
     c.save(); c.clip(E.p2d, 'evenodd'); c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.3)'; c.lineWidth = 12; c.stroke(E.p2d); c.strokeStyle = K.SHORE; c.lineWidth = 1.5; c.stroke(E.p2d); c.restore();
+  }
+  const R = E.ref;
+  if (R && R.show && R.img) {
+    c.globalAlpha = R.alpha; c.imageSmoothingEnabled = true; c.drawImage(R.img, R.x - R.w / 2, R.y - R.h / 2, R.w, R.h); c.globalAlpha = 1;
+    if (E.refMove) { c.setLineDash([8 / s, 6 / s]); c.lineWidth = 2 / s; c.strokeStyle = K.INK; c.strokeRect(R.x - R.w / 2, R.y - R.h / 2, R.w, R.h); c.setLineDash([]); }
   }
   c.restore();
   // outside the play area: faded, with its edge dashed
@@ -1205,7 +1507,7 @@ function badge(c, x, y, t) {
 }
 function drawTools(c) {
   const s = E.cam.s, h = E.hover;
-  if (E.step === 'water' && !E.ro) {
+  if (E.step === 'water' && !E.ro && !E.refMove) {
     const land = E.paint === 'land', col = land ? 'rgba(160,120,60,.9)' : 'rgba(31,111,222,.9)';
     if (E.pts.length) {
       const P = h ? E.pts.concat([h]) : E.pts;
@@ -1227,6 +1529,9 @@ function drawTools(c) {
 // ---------- saving ----------
 function payload() {
   const data = { ...E.L, water: E.water, v: 1 };
+  const was = savedDiff(E.rec.data);
+  if (E.diff && !diffNeeded()) data.difficulty = { score: E.diff.score, days: E.diff.days, fp: E.diff.fp };
+  else if (was && was.fp === levelFp(data)) data.difficulty = was;     // not play-tested this time, but nothing that matters changed
   data.title = data.title.trim(); data.region = data.region.trim(); data.blurb = data.blurb.trim();
   return { title: data.title || 'Untitled city', data, grid: encodeGrid(E.grid) };
 }
@@ -1239,7 +1544,9 @@ async function save() {
   if (!E) return false;
   E.saving = false;
   if (r && r.ok) {
+    const wasNew = !E.rec.id;
     E.rec = { ...E.rec, ...r.rec }; E.saveErr = '';
+    if (wasNew && E.rec.id && E.ref) { refStore('del', refKey(null)); clearTimeout(refSave.t); refStore('put', refKey(E.rec.id), { blob: E.ref.blob, x: E.ref.x, y: E.ref.y, w: E.ref.w, alpha: E.ref.alpha, show: E.ref.show }); }
     if (E.hi === at && JSON.stringify(payload().data) === JSON.stringify(pl.data)) { E.dirty = false; ls.del(oldKey); ls.del(keyOf()); }
     else backup(true);
     actUI(); noteUI(); toast('Saved.'); return true;
@@ -1252,7 +1559,7 @@ async function save() {
 function submit() {
   if (!E || E.ro) return;
   refreshProblems();
-  const v = validate({ ...E.L, water: E.water }, E.mask);
+  const v = validate({ ...E.L, water: E.water }, E.mask); v.warnings.push(...diffWarnings());
   if (v.errors.length) { setStep('details'); toast(`Fix ${plural(v.errors.length, 'problem')} first: see the list.`, 3500); return; }
   modal(`<h2>Submit ${esc(E.L.title.trim())}?</h2><p>An admin will test-play it and may publish it to the game. You can't change it while it's in review, but you can withdraw it.</p>
     ${v.warnings.length ? `<p class="small">Worth a look first:</p><ul class="edcheck">${v.warnings.map(x => `<li class="warn"><span>${esc(x.msg)}</span></li>`).join('')}</ul>` : ''}
@@ -1307,7 +1614,7 @@ function summary(data) {
   return n ? `${plural(n, 'station')} over ${plural(last, 'week')}` : 'No stations yet';
 }
 
-window.ULE = { open, close: () => close(true), preview, summary, validate: d => validate(d, maskOf(cleanLevel(d).water)), clean: cleanLevel, get open_() { return !!E; },
+window.ULE = { open, close: () => close(true), preview, summary, difficulty: storedDiff, validate: d => validate(d, maskOf(cleanLevel(d).water)), clean: cleanLevel, get open_() { return !!E; },
   // for tests
   _: { encodeGrid, decodeGrid, vectorize, readGrid, writeGrid, get E() { return E; }, applyTemplate, problemAt, MIN_GAP, redraw } };
 })();

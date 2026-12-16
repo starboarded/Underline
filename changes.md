@@ -1,8 +1,8 @@
 # Changes
 
-- Total changes: 103
-- Features: 49
-- Fixes: 54
+- Total changes: 107
+- Features: 52
+- Fixes: 55
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
 
@@ -111,3 +111,7 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 101 | 2026-12-16 | Fix | A city that is unpublished or sent back gives up its place in the menu order and goes last when published again, so two published cities never share a place. |
 | 102 | 2026-12-16 | Feature | Editors and admins find the city editor as a City editor card after the cities in the main menu, in place of a button fixed at the bottom of the screen. |
 | 103 | 2026-12-16 | Feature | Published cities from the city editor sit under a heading of their own, "Made by players", after the eight cities in the main menu. |
+| 104 | 2026-12-16 | Feature | The city editor's Water step can show a reference image to paint the water over, with opacity, size, move, show and remove. It is kept on the device only, never saved with the city or uploaded. |
+| 105 | 2026-12-16 | Feature | The city editor play-tests a city with the tuning bot (12 seeded games in a hidden copy of the game that keeps nothing) and shows a difficulty score from 1 to 10 in a Difficulty tab next to the checks, with the nearest of the eight cities and how many test games were still going each week. |
+| 106 | 2026-12-16 | Feature | The checks warn when a city looks very hard, or when a week loses many test games, and say why where they can. Admins see each city's saved score on its card, and Details play-tests it again when they look through it. |
+| 107 | 2026-12-16 | Fix | `tools/difficulty.js` works again: its bot still asked the game whether a line could cross the water in the way it did before the line rewrite. |

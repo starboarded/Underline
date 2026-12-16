@@ -17,6 +17,8 @@ const LIB = 'vendor/supabase.js';     // supabase-js 2.120.0, MIT
 const ENTRY = 'tile';
 
 if (!SUPABASE_URL || !SUPABASE_KEY || !/^https?:$/.test(location.protocol)) return;
+// the city editor's hidden copy of the game, for play-testing (see SIM in game.js), stays offline
+if (window.parent !== window && /[?&]sim(=|&|$)/.test(location.search)) return;
 
 const MAPS = window.UNDERLINE_MAPS || [];
 const cityName = id => (MAPS.find(m => m.id === id) || {}).name || id;
@@ -84,6 +86,7 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .lvtx{padding:10px 12px 12px;display:grid;gap:3px}
 .lvtx b{font-size:18px;line-height:1.15}
 .lvmeta{font-size:13.5px;color:var(--mute);line-height:1.35}
+.lvdiff{font-size:inherit}.lvdiff.deasy{color:#1F7A45}.lvdiff.dmid{color:#A86B00}.lvdiff.dhard{color:#B4232A}
 .lvst{justify-self:start;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;border-radius:6px;padding:2px 7px;background:rgba(26,31,41,.08)}
 .lvst.submitted{background:#FFF1CC;color:#7A5300}
 .lvst.published{background:#DDF3E4;color:#1D6B3A}
@@ -498,6 +501,8 @@ function lvCard(r, mode) {
   const when = r.status === 'submitted' && r.submitted_at ? 'submitted ' + ago(r.submitted_at) : r.status === 'published' && r.published_at ? 'published ' + ago(r.published_at) : 'saved ' + ago(r.updated_at);
   const u = window.ULE.clean(r.data).unlock, sug = u === null ? 'always open' : `${u.score} riders in ${cityName(u.from)}`;   // cleaned: data is whatever its editor sent
   const unl = r.status === 'published' ? (r.unlock_from ? `Opens after ${r.unlock_score} riders in ${esc(cityName(r.unlock_from))}.` : 'Always open.') : mode === 'admin' && sug ? `Suggested unlock: ${esc(sug)}.` : '';
+  const df = window.ULE.difficulty && window.ULE.difficulty(r.data);   // the play-test it was saved with, if still for this version
+  const dif = df ? `<span class="lvmeta">Difficulty <b class="lvdiff d${df.score >= 8 ? 'hard' : df.score >= 5 ? 'mid' : 'easy'}">${df.score}/10</b>, ${esc(df.words)}${mode === 'admin' ? ' (the editor\'s play-test; Look through, then Details, tests it again)' : ''}.</span>` : '';
   const b = (act, text, cls2 = '') => `<button class="btn${cls2}" data-ol="${act}" data-id="${r.id}">${text}</button>`;
   let btns = '';
   if (mode === 'own') {
@@ -514,7 +519,7 @@ function lvCard(r, mode) {
     btns += b('lvdel', 'Delete', ' danger');
   }
   return `<div class="lv" data-id="${r.id}"><canvas aria-hidden="true"></canvas><div class="lvtx"><b>${esc(r.title)}</b><span class="lvst ${cls}">${label}</span>
-    <span class="lvmeta">${esc(summary)}${who} · ${esc(when)}</span>${unl ? `<span class="lvmeta">${unl}</span>` : ''}
+    <span class="lvmeta">${esc(summary)}${who} · ${esc(when)}</span>${unl ? `<span class="lvmeta">${unl}</span>` : ''}${dif}
     ${r.admin_note && r.status === 'draft' ? `<span class="lvnote"><b style="font-size:inherit">Note from an admin:</b> ${esc(r.admin_note)}</span>` : ''}
     <div class="lvbtns">${btns}</div><div class="lvform" id="lvf-${r.id}"></div></div></div>`;
 }
@@ -569,7 +574,7 @@ async function openLevel(id, how) {
   if (how === 'admin') {
     const u = window.ULE.clean(rec.data).unlock;
     window.ULE.open(rec, { readOnly: true, backLabel: 'Back to the city', onClose: () => backTo('admin'),
-      note: `<b>${esc(stLabel(rec)[1])}</b>, by ${esc(rec.owner || 'an editor')}. ${u === null ? 'Suggested: always open.' : `Suggested unlock: ${+u.score} riders in ${esc(cityName(u.from))}.`} Look through each step and week; Test play tries it.` });
+      note: `<b>${esc(stLabel(rec)[1])}</b>, by ${esc(rec.owner || 'an editor')}. ${u === null ? 'Suggested: always open.' : `Suggested unlock: ${+u.score} riders in ${esc(cityName(u.from))}.`} Look through each step and week; Test play tries it, and Details shows its difficulty, play-tested here.` });
   } else window.ULE.open(rec, ownOpts());
 }
 async function copyLevel(id) {

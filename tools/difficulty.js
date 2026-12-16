@@ -39,6 +39,7 @@ function play([city, seed, P, TUNE]) {
   Object.assign(U.PACE, window.__orig.PACE);
   if (TUNE) { Object.assign(U.PACE, TUNE.PACE || {}); for (const [c, o] of Object.entries(TUNE.R || {})) Object.assign(U.RULES[c], o); }
   U.start(city); const G = U.G; G.speed = 0;
+  const ok = (L, st, loop) => E.crossOK ? E.crossOK(L, st, loop) : E.editOK(L, st, loop);   // editOK since the line rewrite
   const D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   const valid = L => !L.closing && L.st.length >= (L.loop ? 3 : 2);
   const freeColors = () => { const used = new Set(G.lines.filter(l => !l.closing).map(l => l.ci)); let n = 0; for (let i = 0; i < G.linesOwned; i++) if (!used.has(i)) n++; return n; };
@@ -71,11 +72,11 @@ function play([city, seed, P, TUNE]) {
         const pen = P.K * L.st.length + P.W8 * waitOn(L) / Math.max(1, trainsOn(L));
         if (!L.loop) for (const tail of [true, false]) {
           const e = tail ? L.st[L.st.length - 1] : L.st[0], st = tail ? [...L.st, S] : [S, ...L.st];
-          consider(D(e, S) + pen, () => E.crossOK(L, st, false), () => { tail ? L.st.push(S) : L.st.unshift(S); E.rebuildAll(); });
+          consider(D(e, S) + pen, () => ok(L, st, false), () => { tail ? L.st.push(S) : L.st.unshift(S); E.rebuildAll(); });
         }
         for (let i = 0; i < L.st.length - (L.loop ? 0 : 1); i++) {
           const a = L.st[i], b = L.st[(i + 1) % L.st.length], st = L.st.slice(); st.splice(i + 1, 0, S);
-          consider(D(a, S) + D(S, b) - D(a, b) + pen, () => E.crossOK(L, st, L.loop), () => { L.st.splice(i + 1, 0, S); E.rebuildAll(); });
+          consider(D(a, S) + D(S, b) - D(a, b) + pen, () => ok(L, st, L.loop), () => { L.st.splice(i + 1, 0, S); E.rebuildAll(); });
         }
       }
       const spare = freeColors() > 0 ? spareTrain() : null;
@@ -83,7 +84,7 @@ function play([city, seed, P, TUNE]) {
         const near = G.stations.filter(x => x !== S).sort((a, b) => (D(a, S) + (a.shape === S.shape ? 80 : 0)) - (D(b, S) + (b.shape === S.shape ? 80 : 0)));
         for (const N of near.slice(0, 4)) {
           const c0 = D(N, S) + P.NEWC;
-          consider(c0, () => E.crossOK(null, [S, N], false), () => {
+          consider(c0, () => ok(null, [S, N], false), () => {
             const L = E.newLine([S, N]); if (!L) return;
             if (spare === 'inv') { G.trains.push(E.mkTrain(L, 0)); G.inv.trains--; }
             else { const T = G.trains.filter(t => t.line === spare && !t.leaving).sort((a, b) => a.pax.length - b.pax.length)[0]; if (T) T.leaving = { line: L, x: S.x, y: S.y }; }

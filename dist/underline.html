@@ -302,9 +302,12 @@ const smooth = t => t * t * (3 - 2 * t);
 const rnd = (a, b) => a + Math.random() * (b - a);
 const expo = m => -Math.log(1 - Math.random()) * m;
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+// A hidden copy of the game that the city editor play-tests cities in (index.html?sim, in a frame): it keeps
+// nothing (no saved game, bests or lifetime stats) and plays no sound.
+const SIM = window.parent !== window && /[?&]sim(=|&|$)/.test(location.search);
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem('underline.' + k)); } catch (e) { return null; } },
-  set(k, v) { try { localStorage.setItem('underline.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } }   // false: storage unavailable or full
+  set(k, v) { if (SIM) return true; try { localStorage.setItem('underline.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } }   // false: storage unavailable or full
 };
 
 let G = null, drag = null, W = 0, H = 0, DPR = 1, lastT = 0, hudDirty = true, touch = false;
@@ -315,6 +318,7 @@ const cam = { s: 1, ox: 0, oy: 0, ready: false };
 const SND = { on: store.get('sound') === true, ac: null, last: {} };
 const SCALE = { circle: 523.25, triangle: 587.33, square: 659.25, pentagon: 783.99, star: 880, diamond: 1046.5, cross: 1174.66, hexagon: 1318.51, drop: 1567.98 };
 function sfx(kind, arg) {
+  if (SIM) return;
   if (!SND.on) return;
   try {
     if (!SND.ac) SND.ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -1781,6 +1785,7 @@ const stat = { sec: 0, riders: 0 };   // since the last save
 let lastInput = 0;
 ['pointerdown', 'pointermove', 'keydown', 'wheel'].forEach(ev => window.addEventListener(ev, () => { lastInput = performance.now(); }, { passive: true, capture: true }));
 function saveStats() {
+  if (SIM) { stat.sec = stat.riders = 0; return; }
   if (!stat.sec && !stat.riders) return;
   for (const k of ['stats', 'statsOut']) { const t = store.get(k) || { sec: 0, riders: 0 }; t.sec += stat.sec; t.riders += stat.riders; store.set(k, t); }
   stat.sec = 0; stat.riders = 0;
@@ -1812,7 +1817,7 @@ function validSave(d) {
 function readSave() { const d = store.get('save'); return validSave(d) ? d : null; }
 // Writes the save slot (json, or null to empty it). False only when the browser refused to store it.
 function writeSave(json) {
-  if (superseded) return true;
+  if (superseded || SIM) return true;
   try {
     const cur = localStorage.getItem(SAVE_KEY);
     if (saveSeen !== undefined && cur !== saveSeen) { superseded = true; return true; }   // another tab saved since
@@ -1843,7 +1848,7 @@ function resumeSave() {
   try { ok = restore(d); } catch (e) { console.error('Underline: the saved game failed to load', e); ok = false; }
   if (ok) { saveSeen = raw; return true; }
   G = null; drag = null; showMenu();
-  try { if (raw) localStorage.setItem('underline.saveBad', raw); localStorage.removeItem(SAVE_KEY); } catch (e) { /* storage unavailable */ }
+  if (!SIM) try { if (raw) localStorage.setItem('underline.saveBad', raw); localStorage.removeItem(SAVE_KEY); } catch (e) { /* storage unavailable */ }
   buildMenu();
   if (raw) toast('The saved game couldn’t be opened, so it was cleared', 4000);
   return false;
@@ -2544,6 +2549,7 @@ function drawStatic() {
   ctx.drawImage(layer, 0, 0);
 }
 function render(now) {
+  if (SIM) return;     // the editor's hidden play-test copy draws nothing
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H);
   if (!G) return;
