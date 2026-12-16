@@ -1,4 +1,5 @@
-// Underline online: Google sign-in, usernames, per-city leaderboards and lifetime stats, through Supabase.
+// Underline online: Google sign-in, usernames, per-city leaderboards, lifetime stats and the city editor's
+// cities, through Supabase.
 // Only the hosted site loads this file; the offline single-file build leaves it out, and the
 // game plays the same without it. It plugs into the game through window.ULX (see game.js).
 (() => {
@@ -11,6 +12,9 @@ const SUPABASE_URL = 'https://mrhjdtatrftvoffhyzbf.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_WiXvCfrgLOgqrFFOVnwvgQ_9fs-jxpM';
 const GAME = 'underline';
 const LIB = 'vendor/supabase.js';     // supabase-js 2.120.0, MIT
+// Where editors find the city editor: 'bar', a button fixed at the bottom of the main menu, or 'tile', a card
+// after the cities in the menu's grid.
+const ENTRY = 'bar';
 
 if (!SUPABASE_URL || !SUPABASE_KEY || !/^https?:$/.test(location.protocol)) return;
 
@@ -66,6 +70,41 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .lb tr.gen td:first-child{font-style:italic}
 .linkbtn{border:0;background:none;padding:0;font:inherit;font-weight:600;color:var(--blue);text-decoration:underline;cursor:pointer}
 .olcities button:focus-visible,.linkbtn:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.olcard.wide{width:min(980px,100%)}
+.oltabs{display:flex;gap:2px;background:rgba(26,31,41,.06);border-radius:10px;padding:3px;margin:10px 0 14px;width:fit-content;max-width:100%;overflow-x:auto}
+.oltabs button{height:36px;border:0;border-radius:8px;background:transparent;padding:0 14px;font-weight:600;cursor:pointer;white-space:nowrap}
+.oltabs button[aria-selected=true]{background:#fff;box-shadow:0 1px 3px rgba(26,31,41,.2)}
+.oltabs button:focus-visible{outline:3px solid var(--blue);outline-offset:1px}
+.oltabs i{font-style:normal;display:inline-grid;place-items:center;min-width:20px;height:20px;border-radius:10px;background:var(--alert);color:#fff;font-size:12px;margin-left:6px;padding:0 5px}
+.lvsec{margin:6px 0 16px}
+.lvsec h3{margin:12px 0 8px}
+.lvgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:12px}
+.lv{border:1px solid var(--edge);border-radius:12px;overflow:hidden;background:#fff;display:flex;flex-direction:column}
+.lv canvas{width:100%;aspect-ratio:16/10;display:block;background:var(--paper);border-bottom:1px solid var(--edge)}
+.lvtx{padding:10px 12px 12px;display:grid;gap:3px}
+.lvtx b{font-size:18px;line-height:1.15}
+.lvmeta{font-size:13.5px;color:var(--mute);line-height:1.35}
+.lvst{justify-self:start;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;border-radius:6px;padding:2px 7px;background:rgba(26,31,41,.08)}
+.lvst.submitted{background:#FFF1CC;color:#7A5300}
+.lvst.published{background:#DDF3E4;color:#1D6B3A}
+.lvst.back{background:#FDE2E2;color:#9C1C22}
+.lvnote{font-size:13.5px;line-height:1.35;background:rgba(229,72,77,.08);border-radius:8px;padding:6px 8px}
+.lvbtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.lvbtns .btn{height:36px;padding:0 12px;font-size:14px}
+.lvbtns .btn.danger{border-color:#C2272D;color:#C2272D}
+.lvform{display:grid;gap:8px;margin-top:8px;border-top:1px solid var(--edge);padding-top:10px}
+.lvform:empty{display:none}
+.lvform select,.lvform input,.lvform textarea{font:inherit;font-size:15px;border:1.5px solid rgba(26,31,41,.3);border-radius:9px;padding:6px 10px;width:100%;color:var(--ink)}
+.lvform textarea{min-height:70px;resize:vertical}
+.lvform .row .btn{height:38px;padding:0 14px}
+.lvform label{display:grid;gap:4px;font-size:14px;font-weight:600}
+.lvform .olerr{margin:0;min-height:0}
+.edentry{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:2;display:flex;gap:8px;align-items:center;padding:6px;border-radius:14px;background:rgba(255,255,255,.92);border:1px solid var(--edge);box-shadow:0 6px 24px rgba(26,31,41,.16)}
+.edentry[hidden]{display:none}
+.edentry .btn{display:inline-flex;align-items:center;gap:8px}
+#menu.hasentry{padding-bottom:84px}
+.cityc.edtile{cursor:pointer;border:1.5px dashed rgba(26,31,41,.35);background:rgba(255,255,255,.55)}
+.cityc.edtile .soonart{color:var(--ink)}
 </style>`);
 document.body.insertAdjacentHTML('beforeend', '<div class="veil" id="olveil" hidden><div class="card olcard" id="olcard" role="dialog" aria-modal="true" aria-labelledby="olTitle"></div></div>');
 const veil = document.getElementById('olveil'), card = document.getElementById('olcard');
@@ -82,13 +121,15 @@ let note = '';          // one line under the account bar
 let last = null;        // the game that just ended: { info, status, el }
 let dialog = null;      // 'board' | 'name' | 'admin' | null
 let admin = false;      // whether this account may see everyone's stats
+let editor = false;     // whether this account may use the city editor (editors and admins)
+let admTab = 'players'; // the admin screen's tab: players | editors | cities
 let lbCity = ls.get('lbcity') || 'london', boardSeq = 0, opener = null, sessionSeq = 0, setKey = '', setSeq = 0;
 
 // ---------- hooks the game calls ----------
 window.ULX = {
   best(id) { const r = user && me && mine[id]; return r ? { score: r.score, days: r.days } : null; },
   menu() {
-    bar();
+    bar(); entryUI();
     if (!me) return;
     for (const b of document.querySelectorAll('.cityc[data-id]')) {
       const r = mine[b.dataset.id], loc = ls.get('best.' + b.dataset.id), sp = b.querySelector('.best');
@@ -120,6 +161,7 @@ function refresh() {
 }
 
 function bar() {
+  entryUI();
   let h = '';
   if (state === 'out') h = `<button class="btn" data-ol="board">Leaderboards</button>${SIGN_IN}`;
   else if (state === 'in') h = (me ? `<span class="who">Signed in as <b>${esc(me.username)}</b></span>`
@@ -197,7 +239,7 @@ async function onSession(session) {
   const uid = session && session.user ? session.user.id : null;
   if (uid && user && user.id === uid) return;      // token refresh or a repeat event
   const seq = ++sessionSeq;
-  user = uid ? { id: uid } : null; me = undefined; mine = {}; admin = false;
+  user = uid ? { id: uid } : null; me = undefined; mine = {}; admin = false; editor = false;
   state = uid ? 'in' : 'out';
   if (last && !uid) last.status = 'out';
   refresh();
@@ -217,12 +259,14 @@ async function onSession(session) {
 }
 
 async function checkAdmin(seq) {
-  const { data, error } = await sb.rpc('is_admin');
+  const [{ data, error }, ed] = await Promise.all([sb.rpc('is_admin'), window.ULE ? sb.rpc('is_editor') : Promise.resolve({ data: false })]);
   if (seq !== sessionSeq) return;
   admin = !error && data === true;
-  // A missing function means supabase/schema.sql hasn't been run again since stats and admins were added.
+  editor = !!window.ULE && (admin || (!ed.error && ed.data === true));
+  // A missing function means supabase/schema.sql hasn't been run again since stats and admins (or the city editor) were added.
   if (error) console.warn('Underline: admin check failed (' + (error.code || '') + ' ' + error.message + '). If the database is missing is_admin(), run supabase/schema.sql again.');
-  if (admin) { bar(); renderSettings(true); }
+  if (ed.error) console.warn('Underline: editor check failed (' + (ed.error.code || '') + ' ' + ed.error.message + '). If the database is missing is_editor(), run supabase/schema.sql again.');
+  if (admin || editor) { bar(); renderSettings(true); if (window.UL && !window.UL.playing) window.UL.menu(); }
 }
 
 // Lifetime stats. The game adds time played and riders delivered to underline.statsOut. Signed in, this
@@ -257,14 +301,14 @@ setInterval(flushStats, 60000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushStats(); });
 
 // ---------- dialogs ----------
-function show(kind, html) {
+function show(kind, html, wide = false) {
   if (!dialog) opener = document.activeElement;
-  dialog = kind; card.innerHTML = html; veil.hidden = false;
+  dialog = kind; card.innerHTML = html; veil.hidden = false; card.classList.toggle('wide', wide);
   (card.querySelector('input') || card.querySelector('[aria-pressed=true]') || card.querySelector('button'))?.focus();
 }
 function hide() {
   if (!dialog) return;
-  dialog = null; veil.hidden = true; card.innerHTML = ''; boardSeq++;
+  dialog = null; veil.hidden = true; card.innerHTML = ''; card.classList.remove('wide'); boardSeq++;
   if (opener && opener.isConnected) opener.focus();
   opener = null;
 }
@@ -311,7 +355,7 @@ function openName() {
 function renderSettings(force) {
   const box = document.getElementById('setAcct');
   if (!box) return;
-  const key = [state, user && user.id, me === undefined ? '?' : me ? me.username : '-', admin].join('|');
+  const key = [state, user && user.id, me === undefined ? '?' : me ? me.username : '-', admin, editor].join('|');
   if (key === setKey && !force) return;
   setKey = key;
   let h = '<h3>Account</h3>';
@@ -324,7 +368,8 @@ function renderSettings(force) {
     <p class="olerr" id="olSetErr" role="status"></p><p class="small" id="olSetRule">Shown on the leaderboards. ${NAME_RULE}</p></form>`;
   box.innerHTML = h;
   const adm = document.getElementById('setAdmin');
-  if (adm) adm.innerHTML = admin ? '<h3>Admin</h3><button class="btn" data-ol="admin">Players and game totals</button>' : '';
+  if (adm) adm.innerHTML = (editor ? '<h3>City editor</h3><div class="row"><button class="btn" data-ol="cities">Your cities</button></div>' : '')
+    + (admin ? '<h3>Admin</h3><div class="row"><button class="btn" data-ol="admin">Players and game totals</button><button class="btn" data-ol="admincities">Cities and editors</button></div>' : '');
   settingsStats();
 }
 
@@ -355,10 +400,18 @@ const ago = iso => {
 };
 const fullDate = iso => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-// Admins only: the database returns other players' stats only to accounts in the admins table.
-async function openAdmin() {
-  show('admin', `<h2 id="olTitle">Underline players</h2><div class="oladm" id="olAdm" aria-live="polite"><p class="olmsg">Loading…</p></div>
-    <div class="row"><button class="btn pri" data-ol="close">Close</button></div>`);
+// Admins only: the database returns other players' stats, editors and cities in progress only to accounts in the
+// admins table. Three tabs: players, city editors, and cities from the editor.
+function openAdmin(tab) {
+  if (tab) admTab = tab;
+  if (!window.ULE && admTab !== 'players') admTab = 'players';
+  const tabs = window.ULE ? `<div class="oltabs" role="tablist" aria-label="Admin">${[['players', 'Players'], ['editors', 'City editors'], ['cities', 'Cities']].map(([k, n]) => `<button role="tab" data-ol="tab" data-tab="${k}" aria-selected="${admTab === k}">${n}${k === 'cities' && waiting ? `<i aria-label="${waiting} waiting">${waiting}</i>` : ''}</button>`).join('')}</div>` : '';
+  show('admin', `<h2 id="olTitle">${window.ULE ? 'Admin' : 'Underline players'}</h2>${tabs}<div class="oladm" id="olAdm" aria-live="polite"><p class="olmsg">Loading…</p></div>
+    <div class="row"><button class="btn pri" data-ol="close">Close</button></div>`, admTab === 'cities');
+  card.querySelector('[aria-selected=true]')?.focus();
+  if (admTab === 'editors') adminEditors(); else if (admTab === 'cities') adminCities(); else adminPlayers();
+}
+async function adminPlayers() {
   const seq = ++boardSeq;
   await flushStats();
   const [{ data, error }, guest] = await Promise.all([
@@ -366,7 +419,7 @@ async function openAdmin() {
     sb.from('guest_stats').select('seconds,riders,last_played').eq('game', GAME).maybeSingle()]);
   const box = document.getElementById('olAdm');
   if (seq !== boardSeq || dialog !== 'admin' || !box) return;
-  if (error) { box.innerHTML = `<p class="olmsg">Couldn't load the players. <button class="linkbtn" data-ol="admin">Try again</button></p>`; return; }
+  if (error) { box.innerHTML = `<p class="olmsg">Couldn't load the players. <button class="linkbtn" data-ol="tab" data-tab="players">Try again</button></p>`; return; }
   const rows = data.map(p => { const st = (p.player_stats || [])[0] || {}; return { id: p.id, name: p.username, joined: p.created_at, sec: +st.seconds || 0, riders: +st.riders || 0, last: st.last_played || null }; });
   rows.sort((a, b) => (b.last ? Date.parse(b.last) : 0) - (a.last ? Date.parse(a.last) : 0) || Date.parse(b.joined) - Date.parse(a.joined));
   // General users: everyone's play while signed out, added together, always the first row.
@@ -382,6 +435,261 @@ async function openAdmin() {
       : `<tr${r.id === uid ? ' class="me"' : ''}><td>${esc(r.name)}</td>${lastCell(r)}<td class="r n">${n(r.sec / 60)}</td><td class="r n">${n(r.riders)}</td><td class="ago" title="${esc(fullDate(r.joined))}">${esc(ago(r.joined))}</td></tr>`).join('')}
     </tbody></table></div>
     <p class="olmsg">General users adds together everyone's play while signed out. Players are everyone who has picked a username, with their signed-in play. Counted from December 2026 on.${gen ? '' : noTable ? ' Signed-out play will show here once supabase/schema.sql has been run again.' : " Couldn't load General users this time."}</p>`;
+}
+
+// ---------- city editor ----------
+// Published cities from the city editor join everyone's game. They are kept on this browser too, so they are in
+// the menu at once (and a game saved in one can be resumed) before the database answers; only the ones that
+// changed since are fetched again.
+const PUB_COLS = 'id,slug,title,data,unlock_from,unlock_score,sort,updated_at,owner:players(username)';
+const toGame = list => list.map(x => ({ id: x.slug, level: x.data, author: x.author, unlock: x.unlock_from ? { from: x.unlock_from, score: x.unlock_score } : null }));
+function useLevels(list) { if (window.UL && window.UL.addLevels) window.UL.addLevels(toGame(list)); }
+let levelsSeq = 0;
+async function loadLevels() {
+  const seq = ++levelsSeq;
+  const { data, error } = await sb.from('levels').select('id,slug,sort,updated_at').eq('status', 'published');
+  if (error || seq !== levelsSeq) return;
+  const had = new Map((ls.get('levels') || []).map(x => [x.id, x]));
+  const need = data.filter(r => !had.has(r.id) || had.get(r.id).updated_at !== r.updated_at).map(r => r.id);
+  if (need.length) {
+    const r2 = await sb.from('levels').select(PUB_COLS).in('id', need);
+    if (r2.error || seq !== levelsSeq) return;
+    for (const r of r2.data) had.set(r.id, { id: r.id, slug: r.slug, title: r.title, data: r.data, unlock_from: r.unlock_from, unlock_score: r.unlock_score, updated_at: r.updated_at, author: r.owner && r.owner.username });
+  }
+  const list = data.filter(r => had.has(r.id) && r.slug).map(r => ({ ...had.get(r.id), sort: r.sort })).sort((a, b) => (a.sort || 0) - (b.sort || 0));
+  ls.set('levels', list);
+  useLevels(list);
+}
+
+// The way in, for editors: a button at the bottom of the main menu, or a card after the cities (see ENTRY).
+let entry = null;
+const PENCIL = '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 15l1-4 8.5-8.5a2.1 2.1 0 0 1 3 3L7 14z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M11 4l3 3" stroke="currentColor" stroke-width="1.9"/></svg>';
+function entryUI() {
+  const menu = document.getElementById('menu'); if (!menu) return;
+  const on = editor && !!window.ULE && !!user && !!me;
+  if (ENTRY === 'bar') {
+    if (!entry) { entry = document.createElement('div'); entry.className = 'edentry'; entry.innerHTML = `<button class="btn pri" data-ol="cities">${PENCIL}City editor</button>`; menu.appendChild(entry); }
+    entry.hidden = !on; menu.classList.toggle('hasentry', on);
+  } else {
+    const g = document.getElementById('cities'), t = g && g.querySelector('.edtile');
+    if (!on) { t?.remove(); return; }
+    if (g && !t) {
+      const html = `<button class="cityc edtile" data-ol="cities"><div class="soonart" aria-hidden="true"><svg viewBox="0 0 160 90"><path d="M14 70h40l26-26h66" fill="none" stroke="#A6CFE5" stroke-width="14" stroke-linecap="round"/><path d="M30 26h34l24 24h44" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-dasharray="2 12"/><circle cx="30" cy="26" r="8" fill="currentColor"/><rect x="124" y="42" width="16" height="16" fill="currentColor"/></svg></div><span class="tx"><span class="nm">City editor</span><span class="blurb">Draw a city of your own: its water, its stations week by week, and its upgrades.</span></span></button>`;
+      const soon = g.querySelector('.cityc.soon');
+      if (soon) soon.insertAdjacentHTML('beforebegin', html); else g.insertAdjacentHTML('beforeend', html);
+    }
+  }
+}
+
+const LV_COLS = 'id,title,status,data,admin_note,slug,unlock_from,unlock_score,sort,owner_id,created_at,updated_at,submitted_at,published_at';
+const lvErr = e => !e ? 'something went wrong' : e.code === '42501' ? "this account can't change it (is it still an editor's draft?)" : /at most 50/.test(e.message || '') ? 'you have 50 cities already: delete one first'
+  : e.code === '23514' ? 'the city is too big to save' : /fetch|network|load failed/i.test(e.message || '') || !e.code ? 'check your connection' : e.message;
+const stLabel = r => r.status === 'submitted' ? ['submitted', 'In review'] : r.status === 'published' ? ['published', 'Published'] : r.admin_note ? ['back', 'Sent back'] : ['', 'Draft'];
+let lvs = [];          // the cities on screen, own or (admins) everyone's
+function lvCard(r, mode) {
+  const [cls, label] = stLabel(r), summary = window.ULE.summary(r.data), who = mode === 'admin' && r.owner ? ` · by ${esc(r.owner.username)}` : '';
+  const when = r.status === 'submitted' && r.submitted_at ? 'submitted ' + ago(r.submitted_at) : r.status === 'published' && r.published_at ? 'published ' + ago(r.published_at) : 'saved ' + ago(r.updated_at);
+  const u = r.data && r.data.unlock, sug = u === null ? 'always open' : u && u.from ? `${u.score} riders in ${cityName(u.from)}` : '';
+  const unl = r.status === 'published' ? (r.unlock_from ? `Opens after ${r.unlock_score} riders in ${esc(cityName(r.unlock_from))}.` : 'Always open.') : mode === 'admin' && sug ? `Suggested unlock: ${esc(sug)}.` : '';
+  const b = (act, text, cls2 = '') => `<button class="btn${cls2}" data-ol="${act}" data-id="${r.id}">${text}</button>`;
+  let btns = '';
+  if (mode === 'own') {
+    if (r.status === 'draft') btns = b('lvopen', 'Open', ' pri') + b('lvcopy', 'Make a copy') + b('lvdel', 'Delete', ' danger');
+    else btns = b('lvopen', 'View', ' pri') + (r.status === 'submitted' ? b('lvwithdraw', 'Withdraw') : '') + b('lvcopy', 'Make a copy');
+  } else {
+    btns = b('lvtest', 'Test play', r.status === 'submitted' ? ' pri' : '') + b('lvlook', 'Look through');
+    if (r.status === 'submitted') btns += b('lvpub', 'Publish…') + b('lvback', 'Send back…');
+    else if (r.status === 'published') {
+      const pub = lvs.filter(x => x.status === 'published'), k = pub.indexOf(r);
+      btns += b('lvpub', 'Change unlock…') + b('lvunpub', 'Unpublish') + b('lvback', 'Send back…')
+        + `<button class="btn" data-ol="lvmove" data-d="-1" data-id="${r.id}" aria-label="Earlier in the menu"${k > 0 ? '' : ' disabled'}>↑</button><button class="btn" data-ol="lvmove" data-d="1" data-id="${r.id}" aria-label="Later in the menu"${k < pub.length - 1 ? '' : ' disabled'}>↓</button>`;
+    }
+    btns += b('lvdel', 'Delete', ' danger');
+  }
+  return `<div class="lv" data-id="${r.id}"><canvas aria-hidden="true"></canvas><div class="lvtx"><b>${esc(r.title)}</b><span class="lvst ${cls}">${label}</span>
+    <span class="lvmeta">${esc(summary)}${who} · ${esc(when)}</span>${unl ? `<span class="lvmeta">${unl}</span>` : ''}
+    ${r.admin_note && r.status === 'draft' ? `<span class="lvnote"><b style="font-size:inherit">Note from an admin:</b> ${esc(r.admin_note)}</span>` : ''}
+    <div class="lvbtns">${btns}</div><div class="lvform" id="lvf-${r.id}"></div></div></div>`;
+}
+function drawPreviews(box) { for (const el of box.querySelectorAll('.lv')) { const r = lvs.find(x => x.id === el.dataset.id); if (r) window.ULE.preview(el.querySelector('canvas'), r.data); } }
+const lvById = id => lvs.find(x => x.id === id);
+function backTo(where) {
+  document.getElementById('menu').hidden = false;
+  window.UL.menu();
+  if (where === 'admin') openAdmin('cities'); else if (where === 'own') openCities();
+}
+
+// An editor's own cities.
+async function openCities() {
+  if (!editor || !window.ULE || !user) return;
+  show('cities', `<h2 id="olTitle">Your cities</h2><p class="olsub">Draw a city in three steps: its water, its stations week by week, and its details. Save it to carry on another time, and submit it when it's ready: an admin test-plays it and may publish it to the game.</p>
+    <div id="olLv" aria-live="polite"><p class="olmsg">Loading…</p></div>
+    <div class="row" style="margin-top:14px"><button class="btn pri" data-ol="lvnew">New city</button><button class="btn" data-ol="close">Close</button></div>`, true);
+  const seq = ++boardSeq, uid = user.id;
+  const { data, error } = await sb.from('levels').select(LV_COLS).eq('owner_id', uid).order('updated_at', { ascending: false });
+  const box = document.getElementById('olLv');
+  if (seq !== boardSeq || dialog !== 'cities' || !box) return;
+  if (error) { box.innerHTML = `<p class="olmsg">Couldn't load your cities${/PGRST205|42P01/.test(error.code || '') ? (admin ? ': run supabase/schema.sql again to add them to the database' : ': the database needs an update first') : ''}. <button class="linkbtn" data-ol="cities">Try again</button></p>`; return; }
+  lvs = data;
+  box.innerHTML = data.length ? `<div class="lvgrid">${data.map(r => lvCard(r, 'own')).join('')}</div>` : '<p class="olmsg">No cities yet. Start your first with New city.</p>';
+  drawPreviews(box);
+}
+async function saveLevel(pl, rec) {
+  if (!user) return { ok: false, error: 'you are signed out' };
+  const cols = 'id,status,admin_note,created_at,updated_at,submitted_at,published_at';
+  const { data, error } = rec.id
+    ? await sb.from('levels').update({ title: pl.title, data: pl.data, grid: pl.grid }).eq('id', rec.id).select(cols).maybeSingle()
+    : await sb.from('levels').insert({ owner_id: user.id, title: pl.title, data: pl.data, grid: pl.grid }).select(cols).single();
+  if (error) return { ok: false, error: lvErr(error) };
+  if (!data) return { ok: false, error: "it can't be changed now: it may be in review, or this account isn't an editor any more" };
+  return { ok: true, rec: data };
+}
+async function lvRpc(fn, args) {
+  const { data, error } = await sb.rpc(fn, args);
+  return error ? { ok: false, error: lvErr(error) } : { ok: true, rec: data };
+}
+const ownOpts = () => ({ save: saveLevel, submit: r => lvRpc('submit_level', { p_id: r.id }), withdraw: r => lvRpc('withdraw_level', { p_id: r.id }), onClose: () => backTo('own') });
+async function fullLevel(id) {
+  const { data, error } = await sb.from('levels').select(LV_COLS + ',grid,owner:players(username)').eq('id', id).maybeSingle();
+  return error || !data ? null : { ...data, owner: data.owner && data.owner.username };
+}
+function formMsg(id, html) { const f = document.getElementById('lvf-' + id); if (f) f.innerHTML = html; return f; }
+async function openLevel(id, how) {
+  formMsg(id, '<p class="olmsg" style="margin:0">Opening…</p>');
+  const rec = await fullLevel(id);
+  if (!rec) { formMsg(id, `<p class="olerr" role="alert">Couldn't open it. Check your connection and try again.</p>`); return; }
+  hide();
+  if (how === 'admin') {
+    const u = rec.data && rec.data.unlock;
+    window.ULE.open(rec, { readOnly: true, backLabel: 'Back to the city', onClose: () => backTo('admin'),
+      note: `<b>${esc(stLabel(rec)[1])}</b>, by ${esc(rec.owner || 'an editor')}. ${u === null ? 'Suggested: always open.' : u && u.from ? `Suggested unlock: ${u.score} riders in ${esc(cityName(u.from))}.` : ''} Look through each step and week; Test play tries it.` });
+  } else window.ULE.open(rec, ownOpts());
+}
+async function copyLevel(id) {
+  formMsg(id, '<p class="olmsg" style="margin:0">Copying…</p>');
+  const rec = await fullLevel(id);
+  if (!rec) { formMsg(id, `<p class="olerr" role="alert">Couldn't copy it. Check your connection and try again.</p>`); return; }
+  const title = (rec.title + ' (copy)').slice(0, 40), data = { ...rec.data, title };
+  const r = await saveLevel({ title, data, grid: rec.grid }, {});
+  if (!r.ok) { formMsg(id, `<p class="olerr" role="alert">Couldn't copy it: ${esc(r.error)}.</p>`); return; }
+  openCities();
+}
+function askDelete(id) {
+  const r = lvById(id); if (!r) return;
+  formMsg(id, `<p style="margin:0">Delete ${esc(r.title)}? This can't be undone${r.status === 'published' ? ', and it leaves the game' : ''}.</p><div class="row"><button class="btn danger" data-ol="lvdelyes" data-id="${id}">Delete</button><button class="btn" data-ol="lvcancel" data-id="${id}">Cancel</button></div>`);
+}
+async function delLevel(id) {
+  const r = lvById(id), { error } = await sb.from('levels').delete().eq('id', id);
+  if (error) { formMsg(id, `<p class="olerr" role="alert">Couldn't delete it: ${esc(lvErr(error))}.</p>`); return; }
+  try { localStorage.removeItem('underline.edit.' + id); } catch (e) { /* storage unavailable */ }
+  if (r && r.status === 'published') loadLevels();
+  if (dialog === 'admin') adminCities(); else openCities();
+}
+async function withdrawLevel(id) {
+  const r = await lvRpc('withdraw_level', { p_id: id });
+  if (!r.ok) { formMsg(id, `<p class="olerr" role="alert">Couldn't withdraw it: ${esc(r.error)}.</p>`); return; }
+  openCities();
+}
+function testLevel(id, back) {
+  const r = lvById(id); if (!r) return;
+  hide();
+  window.UL.test(r.data, { back: back === 'admin' ? 'Back to Admin' : 'Back to your cities', author: r.owner && r.owner.username, onExit: () => backTo(back) });
+}
+
+// Admins: who may use the editor.
+async function adminEditors() {
+  const seq = ++boardSeq;
+  const [{ data, error }, lv] = await Promise.all([sb.from('editors').select('player_id,added_at,player:players(username)').order('added_at', { ascending: true }), sb.from('levels').select('owner_id,status')]);
+  const box = document.getElementById('olAdm');
+  if (seq !== boardSeq || dialog !== 'admin' || !box) return;
+  if (error) { box.innerHTML = `<p class="olmsg">Couldn't load the editors${/PGRST205|42P01/.test(error.code || '') ? ': run supabase/schema.sql again to add them to the database' : ''}. <button class="linkbtn" data-ol="tab" data-tab="editors">Try again</button></p>`; return; }
+  const count = id => (lv.data || []).filter(l => l.owner_id === id).length;
+  box.innerHTML = `<p class="olsub" style="margin-top:0">Editors get a City editor button in the main menu, where they draw cities and submit them for review. Admins can always use it.</p>
+    <form id="olEdAdd" class="olset" novalidate><label for="olEdName">Add an editor by username</label><div class="olrow"><input id="olEdName" maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="olEdErr"><button class="btn" type="submit">Add</button></div><p class="olerr" id="olEdErr" role="status"></p></form>
+    ${data.length ? `<div class="oltable" style="margin-top:12px"><table class="lb"><thead><tr><th scope="col">Editor</th><th scope="col">Added</th><th scope="col" class="r">Cities</th><th scope="col"><span class="sr" style="position:absolute;left:-9999px">Remove</span></th></tr></thead><tbody>
+      ${data.map(e => `<tr><td>${esc(e.player ? e.player.username : '?')}</td><td class="ago" title="${esc(fullDate(e.added_at))}">${esc(ago(e.added_at))}</td><td class="r n">${count(e.player_id)}</td><td class="r"><button class="linkbtn" data-ol="edremove" data-id="${e.player_id}" data-name="${esc(e.player ? e.player.username : '')}">Remove</button></td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="olmsg">No editors yet.</p>'}`;
+}
+async function addEditor(name) {
+  const err = document.getElementById('olEdErr'), say = (t, ok) => { if (err) { err.classList.toggle('ok', !!ok); err.textContent = t; } };
+  if (!NAME_RE.test(name)) return say('Usernames are 3 to 20 letters, numbers, _ or -.');
+  say('Adding…', true);
+  const { data, error } = await sb.rpc('add_editor', { p_username: name });
+  if (error) return say(error.code === 'P0002' ? `No player is called ${name}. They need to sign in and pick that username first.` : "Couldn't add them. Check your connection and try again.");
+  await adminEditors();
+  const e2 = document.getElementById('olEdErr'); if (e2) { e2.classList.add('ok'); e2.textContent = `${data} is an editor now.`; }
+  document.getElementById('olEdName')?.focus();
+}
+async function removeEditor(id, name) {
+  const { error } = await sb.rpc('remove_editor', { p_player: id });
+  if (error) { const e = document.getElementById('olEdErr'); if (e) { e.classList.remove('ok'); e.textContent = "Couldn't remove them. Check your connection and try again."; } return; }
+  await adminEditors();
+  const e2 = document.getElementById('olEdErr'); if (e2) { e2.classList.add('ok'); e2.textContent = `${name} can't use the city editor any more. Their cities stay.`; }
+}
+
+// Admins: every city from the editor, waiting for review first.
+let waiting = 0;
+async function adminCities() {
+  const seq = ++boardSeq;
+  const { data, error } = await sb.from('levels').select(LV_COLS + ',owner:players(username)').order('updated_at', { ascending: false });
+  const box = document.getElementById('olAdm');
+  if (seq !== boardSeq || dialog !== 'admin' || !box) return;
+  if (error) { box.innerHTML = `<p class="olmsg">Couldn't load the cities${/PGRST205|42P01/.test(error.code || '') ? ': run supabase/schema.sql again to add them to the database' : ''}. <button class="linkbtn" data-ol="tab" data-tab="cities">Try again</button></p>`; return; }
+  const sub = data.filter(r => r.status === 'submitted').sort((a, b) => Date.parse(a.submitted_at || 0) - Date.parse(b.submitted_at || 0));
+  const pub = data.filter(r => r.status === 'published').sort((a, b) => (a.sort || 0) - (b.sort || 0));
+  const dr = data.filter(r => r.status === 'draft');
+  lvs = [...sub, ...pub, ...dr];
+  const was = waiting; waiting = sub.length;
+  const tab = card.querySelector('[data-tab=cities]');
+  if (tab && was !== waiting) tab.innerHTML = 'Cities' + (waiting ? `<i aria-label="${waiting} waiting">${waiting}</i>` : '');
+  const sec = (title, list, empty, note = '') => `<section class="lvsec"><h3>${title} (${list.length})</h3>${note}${list.length ? `<div class="lvgrid">${list.map(r => lvCard(r, 'admin')).join('')}</div>` : `<p class="olmsg">${empty}</p>`}</section>`;
+  box.innerHTML = sec('Waiting for review', sub, 'Nothing to review.', '<p class="olsub" style="margin:-4px 0 10px">Test-play a city, look through its weeks, then publish it or send it back with a note.</p>')
+    + sec('Published', pub, 'No cities from the editor are in the game yet.', '<p class="olsub" style="margin:-4px 0 10px">In the game for everyone, in this order after the eight cities.</p>')
+    + sec('In progress', dr, 'No drafts.', '<p class="olsub" style="margin:-4px 0 10px">Drafts editors are working on, as last saved.</p>');
+  drawPreviews(box);
+}
+function pubForm(id) {
+  const r = lvById(id); if (!r) return;
+  const u = r.status === 'published' ? (r.unlock_from ? { from: r.unlock_from, score: r.unlock_score } : null) : r.data && r.data.unlock !== undefined ? r.data.unlock : { from: 'london', score: 300 };
+  const cities = MAPS.filter(m => !m.custom);
+  const f = formMsg(id, `<form class="lvpubf" data-id="${id}" novalidate><label>Opens<select name="from"><option value="">Always open</option>${cities.map(m => `<option value="${m.id}"${u && u.from === m.id ? ' selected' : ''}>After a score in ${esc(m.name)}</option>`).join('')}</select></label>
+    <label>Score<input type="number" name="score" min="1" max="100000" step="10" value="${u && u.score ? u.score : 300}"${u ? '' : ' disabled'}></label>
+    <p class="olerr" role="alert"></p><div class="row"><button class="btn pri" type="submit">${r.status === 'published' ? 'Save' : 'Publish to the game'}</button><button class="btn" type="button" data-ol="lvcancel" data-id="${id}">Cancel</button></div></form>`);
+  f.querySelector('select').addEventListener('change', e => { f.querySelector('[name=score]').disabled = !e.target.value; });
+  f.querySelector('select').focus();
+}
+async function publish(form) {
+  const id = form.dataset.id, from = form.from.value || null, score = Math.round(+form.score.value), err = form.querySelector('.olerr');
+  if (from && !(score >= 1 && score <= 100000)) { err.textContent = 'Pick a score from 1 to 100000.'; return; }
+  err.classList.add('ok'); err.textContent = 'Publishing…';
+  const r = await lvRpc('publish_level', { p_id: id, p_from: from, p_score: from ? score : null });
+  if (!r.ok) { err.classList.remove('ok'); err.textContent = "Couldn't publish it: " + r.error + '.'; return; }
+  loadLevels(); adminCities();
+}
+function backForm(id) {
+  const f = formMsg(id, `<form class="lvbackf" data-id="${id}" novalidate><label>What should change? Its editor sees this note.<textarea name="note" maxlength="1000"></textarea></label><p class="olerr" role="alert"></p>
+    <div class="row"><button class="btn pri" type="submit">Send back</button><button class="btn" type="button" data-ol="lvcancel" data-id="${id}">Cancel</button></div></form>`);
+  f.querySelector('textarea').focus();
+}
+async function sendBack(form) {
+  const id = form.dataset.id, r0 = lvById(id), err = form.querySelector('.olerr');
+  const r = await lvRpc('return_level', { p_id: id, p_note: form.note.value });
+  if (!r.ok) { err.textContent = "Couldn't send it back: " + r.error + '.'; return; }
+  if (r0 && r0.status === 'published') loadLevels();
+  adminCities();
+}
+async function unpublish(id) {
+  const r = await lvRpc('unpublish_level', { p_id: id });
+  if (!r.ok) { formMsg(id, `<p class="olerr" role="alert">Couldn't unpublish it: ${esc(r.error)}.</p>`); return; }
+  loadLevels(); adminCities();
+}
+async function moveLevel(id, d) {
+  const pub = lvs.filter(x => x.status === 'published'), k = pub.findIndex(x => x.id === id), j = k + d;
+  if (k < 0 || j < 0 || j >= pub.length) return;
+  [pub[k], pub[j]] = [pub[j], pub[k]];
+  const r = await lvRpc('reorder_levels', { p_ids: pub.map(x => x.id) });
+  if (!r.ok) { formMsg(id, `<p class="olerr" role="alert">Couldn't move it: ${esc(r.error)}.</p>`); return; }
+  loadLevels(); adminCities();
 }
 
 let saving = false;
@@ -425,7 +733,7 @@ async function signOut() {
 
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-ol]');
-  if (!b) { if (e.target === veil && dialog === 'board') hide(); return; }
+  if (!b) { if (e.target === veil && (dialog === 'board' || dialog === 'cities')) hide(); return; }
   if (!sb) return;
   const a = b.dataset.ol;
   if (a === 'signin') signIn();
@@ -434,23 +742,46 @@ document.addEventListener('click', e => {
   else if (a === 'rename') { if (user && me !== undefined) openName(); }
   else if (a === 'city') { lbCity = b.dataset.city; loadBoard(); }
   else if (a === 'retry') loadBoard();
-  else if (a === 'admin') { if (admin) openAdmin(); }
+  else if (a === 'admin') { if (admin) openAdmin('players'); }
+  else if (a === 'admincities') { if (admin) openAdmin('cities'); }
+  else if (a === 'tab') { if (admin) openAdmin(b.dataset.tab); }
   else if (a === 'close') hide();
+  else if (!window.ULE || !user) return;
+  // the city editor
+  else if (a === 'cities') { if (editor) openCities(); }
+  else if (a === 'lvnew') { if (editor) { hide(); window.ULE.open(null, ownOpts()); } }
+  else if (a === 'lvopen') openLevel(b.dataset.id, 'own');
+  else if (a === 'lvcopy') copyLevel(b.dataset.id);
+  else if (a === 'lvdel') askDelete(b.dataset.id);
+  else if (a === 'lvdelyes') delLevel(b.dataset.id);
+  else if (a === 'lvcancel') formMsg(b.dataset.id, '');
+  else if (a === 'lvwithdraw') withdrawLevel(b.dataset.id);
+  else if (a === 'lvtest') testLevel(b.dataset.id, dialog === 'admin' ? 'admin' : 'own');
+  else if (!admin) return;
+  else if (a === 'lvlook') openLevel(b.dataset.id, 'admin');
+  else if (a === 'lvpub') pubForm(b.dataset.id);
+  else if (a === 'lvback') backForm(b.dataset.id);
+  else if (a === 'lvunpub') unpublish(b.dataset.id);
+  else if (a === 'lvmove') moveLevel(b.dataset.id, +b.dataset.d);
+  else if (a === 'edremove') removeEditor(b.dataset.id, b.dataset.name);
 });
 document.addEventListener('submit', e => {
   if (e.target.id === 'olName') { e.preventDefault(); saveName(document.getElementById('olInput').value.trim(), 'olErr'); }
   else if (e.target.id === 'olSetName') { e.preventDefault(); saveName(document.getElementById('olSetInput').value.trim(), 'olSetErr'); }
+  else if (e.target.id === 'olEdAdd') { e.preventDefault(); if (admin) addEditor(document.getElementById('olEdName').value.trim()); }
+  else if (e.target.classList.contains('lvpubf')) { e.preventDefault(); if (admin) publish(e.target); }
+  else if (e.target.classList.contains('lvbackf')) { e.preventDefault(); if (admin) sendBack(e.target); }
 });
 document.addEventListener('keydown', e => {
   if (!dialog) return;
   if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); hide(); }
   else if (e.key === 'Tab') {      // keep focus inside the dialog
-    const f = [...card.querySelectorAll('button, input')].filter(x => !x.disabled);
+    const f = [...card.querySelectorAll('button, input, select, textarea')].filter(x => !x.disabled);
     if (!f.length) return;
     const i = f.indexOf(document.activeElement);
     if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
     else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
-  } else if (e.code === 'Space' && e.target.tagName !== 'INPUT') e.stopImmediatePropagation();
+  } else if (e.code === 'Space' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) e.stopImmediatePropagation();
 }, true);
 
 // ---------- start ----------
@@ -458,11 +789,13 @@ document.addEventListener('keydown', e => {
 const back = new URLSearchParams(location.search + '&' + location.hash.slice(1));
 const backErr = back.get('error_description') || back.get('error');
 
+useLevels(ls.get('levels') || []);
 function init() {
   if (!window.supabase || !window.supabase.createClient) { state = 'error'; bar(); return; }
   sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
     auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
   });
+  loadLevels();
   let first = true;
   sb.auth.onAuthStateChange((event, session) => {
     // Supabase asks that other calls wait until this callback has returned.

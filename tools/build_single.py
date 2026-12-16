@@ -1,4 +1,4 @@
-"""Inline maps.js and game.js into one self-contained HTML file for offline play (no sign-in or leaderboards)."""
+"""Inline maps.js and game.js into one self-contained HTML file for offline play (no sign-in, leaderboards or city editor)."""
 import pathlib, re
 from urllib.parse import quote
 root = pathlib.Path(__file__).resolve().parent.parent
@@ -6,7 +6,7 @@ root = pathlib.Path(__file__).resolve().parent.parent
 # that cached an older copy fetches the new one as soon as the page changes, instead of up to ten minutes later.
 import hashlib
 page = (root / 'index.html').read_text()
-for name in ('maps.js', 'game.js', 'online.js'):
+for name in ('maps.js', 'game.js', 'editor.js', 'online.js'):
     v = hashlib.sha256((root / name).read_bytes()).hexdigest()[:8]
     page, n = re.subn(r'src="' + re.escape(name) + r'(\?v=[0-9a-f]+)?"', f'src="{name}?v={v}"', page)
     assert n == 1, name
@@ -14,7 +14,7 @@ for name in ('maps.js', 'game.js', 'online.js'):
 html = page
 # Sign-in and leaderboards need the hosted site, so the single file leaves out everything marked online.
 html, n = re.subn(r'<!--online-->.*?<!--/online-->', '', html, flags=re.S)
-assert n >= 2 and 'src="online.js' not in html, 'expected the online script and the PNG icons to be marked'
+assert n >= 2 and 'src="online.js' not in html and 'src="editor.js' not in html, 'expected the online scripts and the PNG icons to be marked'
 # The tab icon travels inside the file.
 svg = (root / 'favicon.svg').read_text().strip()
 assert 'href="favicon.svg"' in html

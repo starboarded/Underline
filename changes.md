@@ -1,8 +1,8 @@
 # Changes
 
-- Total changes: 78
-- Features: 34
-- Fixes: 44
+- Total changes: 88
+- Features: 43
+- Fixes: 45
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
 
@@ -86,3 +86,13 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 76 | 2026-12-14 | Fix | Stations no longer stand on white platforms or grow to cover their lanes: every station, and every interchange's ring, is drawn at its own size again. Riders, overcrowding rings, line-end T's and clicks go by that size too. |
 | 77 | 2026-12-14 | Feature | The lanes leaving a station the same way are centred on it. The middle ones run straight in; the outer pair of three at a station, and of four at an interchange, bend in by 45° with a tight corner where they reach the station's edge. They keep their full width, and wherever one passes over the lane beside it, that is hidden under the station. |
 | 78 | 2026-12-14 | Feature | At most 3 lines leave a station the same way, and 4 an interchange, in place of the limit of 4 lines per station (6 per interchange): a station now takes any number of lines in all. A line that would be one too many one way is routed out another way where it can be; where it can't, the edit is refused with a red preview and a message. Games saved with more keep them. |
+| 79 | 2026-12-16 | Feature | City editors: admins add players to an editor list by username, on a new City editors tab of the Admin screen, and can remove them. Signed in, editors and admins get a City editor button at the bottom of the main menu, which opens their list of cities, each with a preview. |
+| 80 | 2026-12-16 | Feature | The city editor: a full-screen editor in three steps (Water, Stations, Details), with undo and redo, zooming and panning by mouse, keys or touch, a sheet listing every control (the ? button), and a layout for phones and tablets. |
+| 81 | 2026-12-16 | Feature | City editor, Water: paint water or land (for islands) with a brush, draw a river along a smooth curve, or fill an area corner by corner, at a width set by a slider. Starting maps: a river, two rivers, an estuary, a coast, a bay, lakes, or the water of any of the eight cities. |
+| 82 | 2026-12-16 | Feature | City editor, Stations: weeks 1 to 20, one at a time. Week 1 has the stations there from the start and those arriving during it; every later week, the stations that arrive during it, spread evenly over the week in the order placed. Nine shapes; click a station to change its shape or week, or move it earlier or later; drag it to move it. Each week sets the two upgrades offered when it ends (or copy a city's list). A box shows what players see by the end of the week, and stations are kept inside the play area, out of the water and apart (at most 12 new a week, 90 in all). |
+| 83 | 2026-12-16 | Feature | City editor, Details: name, where it is, the line on its menu card, bridges or tunnels, starting lines, trains and crossings, how fast riders come, train speed, line colours, and a suggested unlock (always open, or a score in one of the eight cities), with a checklist of what still needs doing. |
+| 84 | 2026-12-16 | Feature | City editor, Save, Try it, Submit and Withdraw: a city saves to the editor's account to carry on another time (up to 50 each), and unsaved changes are also kept on the device; Try it plays the city as drawn; Submit checks it and sends it to the admins, after which it is read-only until withdrawn or sent back. Editors can copy and delete their cities. |
+| 85 | 2026-12-16 | Feature | Admin, Cities tab: cities waiting for review, published cities and editors' cities in progress, each with a preview. Admins test-play a city, look through all its steps and weeks read-only, publish it with an unlock score (the editor's suggestion to start with), send it back with a note the editor sees, unpublish it, reorder published cities, or delete one. |
+| 86 | 2026-12-16 | Feature | Published cities appear in the main menu for everyone after the eight cities, with their author and unlock rule, their own leaderboard and saved games; the city is complete after its last planned station. They are kept in the browser so they show at once on the next visit. The Coming soon tile gives way to them. |
+| 87 | 2026-12-16 | Feature | Test games, from the city editor or the Admin screen, don't save, set bests, post scores or unlock cities, and end with a button back to the editor or the Admin screen. |
+| 88 | 2026-12-16 | Fix | City names, places and card lines are escaped wherever the menu, pause and results cards show them, so a name can't break the page. |

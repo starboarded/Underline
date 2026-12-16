@@ -29,6 +29,7 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 - Progress saves in the browser when a city starts, every 8 in-game hours (three times a day), right after every change you make (paused or not), whenever you pause, and when you go back to the main menu or leave the page. If another tab saves after this one, this tab stops saving so it can't put an older game over newer progress, and asks which game to keep when you come back to it. A save that can't be opened is cleared, and the game warns you once if the browser won't store saves.
 - Sign in with Google to keep your best score for each city and appear on its leaderboard.
 - Settings (top right of the main menu) holds your username, lifetime minutes played and riders delivered, and the controls.
+- Cities drawn in the city editor and published by an admin appear after the eight cities, each with its author, its own leaderboard and its unlock rule (see City editor below).
 
 ## Files
 
@@ -37,9 +38,10 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 | `index.html` | The page: styles, menu and HUD markup. |
 | `game.js` | The game. |
 | `maps.js` | City water maps. |
-| `online.js` | Google sign-in, usernames, leaderboards, synced stats and the admin screen (hosted site only). |
+| `editor.js` | The city editor: water, stations week by week, and details (hosted site only, for editors). |
+| `online.js` | Google sign-in, usernames, leaderboards, synced stats, the admin screen and the city editor's lists of cities (hosted site only). |
 | `vendor/supabase.js` | supabase-js 2.120.0 browser build (MIT, see `vendor/supabase-js.LICENSE`). |
-| `supabase/schema.sql` | The games database: players, scores, leaderboard view, stats (per player and General users), admins and access rules. |
+| `supabase/schema.sql` | The games database: players, scores, leaderboard view, stats (per player and General users), admins, city editors and their cities, and access rules. |
 | `favicon.svg`, `favicon-32.png`, `apple-touch-icon.png` | Tab and home-screen icons. |
 | `google8b61c00b9c3df50d.html` | Proves to Google Search Console that this site is yours; leave it in place. |
 | `dist/underline.html` | Single-file build for offline play, without sign-in (not linked from the site). |
@@ -49,7 +51,7 @@ A calm transit-drawing game on real city maps: draw lines between stations, run 
 | `changes.md` | Every fix and feature in the order it was made, with totals at the top. |
 | `CLAUDE.md` | Working notes for Claude Code sessions on this repository. |
 
-After changing `index.html`, `game.js`, `maps.js` or `online.js`, run:
+After changing `index.html`, `game.js`, `maps.js`, `editor.js` or `online.js`, run:
 
 ```bash
 python3 tools/build_single.py
@@ -98,3 +100,21 @@ To add an admin, put their username in the `insert into public.admins` line at t
 Until step 6, the hosted game runs without the sign-in button.
 
 After pulling a change to `schema.sql`, run the whole file again in the SQL Editor; it keeps existing data.
+
+## City editor
+
+Players an admin approves can draw cities of their own, and admins choose which go into the game.
+
+- **Editors.** An admin adds a player by username on the City editors tab of the Admin screen (Admin at the top of the main menu, or in Settings); the player must have picked that username first. Admins can remove editors there too. Signed in, editors and admins see City editor at the bottom of the main menu, which lists their cities with a preview of each.
+- **Step 1, Water.** Paint water, or paint land to make islands, with a brush; draw a river along a smooth curve; or fill an area corner by corner. A slider sets the width. Starting maps (a river, two rivers, an estuary, a coast, a bay, lakes, or the water of any of the eight cities) give a quick start.
+- **Step 2, Stations.** Weeks 1 to 20, one at a time, with a strip along the bottom to jump between them. In week 1, the stations there from the start and those that arrive during the week; in every later week, the stations that arrive during it. They arrive one after another, spread evenly over the week, in the order they were placed, so editors don't pick exact times. Nine shapes; click a station to change its shape or week, drag it to move it. Each week also sets the two upgrades players choose from when it ends (a new line, 2 crossings, a carriage or an interchange); "Fill every week's upgrades like" copies one of the eight cities' lists. A dashed box shows what players will see by the end of the week. Stations must stay inside the play area, out of the water and apart; at most 12 arrive in a week and 90 in all. After the last station the city is complete and riders come 15% faster every week, as in the eight cities.
+- **Step 3, Details.** The name, where it is, the line on its menu card, bridges or tunnels, starting lines, trains and crossings, how fast riders come (like London, Seattle, Hong Kong or Sydney), train speed, its line colours, and a suggested unlock: always open, or after a score in one of the eight cities. A checklist says what still needs doing before it can be submitted.
+- **Save, Try it, Submit.** Save keeps the city in the editor's account to carry on another time (up to 50 cities each); until it is saved, changes are also kept on the device. Try it plays the city as drawn, without saving anything or setting a best. Submit checks the city and sends it to the admins; it can't be changed while in review, but it can be withdrawn. Undo and redo, zoom and pan work with the mouse, keys and touch; the ? button lists every control.
+- **Admins.** The Cities tab of the Admin screen lists cities waiting for review, published cities and editors' cities in progress, each with a preview. An admin can test-play any of them (the game doesn't save, unlock or post scores, and ends with a way back), look through every step and week read-only, publish it with its unlock (the editor's suggestion to start with), send it back to its editor with a note, unpublish it, change the order published cities appear in, or delete it.
+- **In the game.** Published cities load for everyone, signed in or not, and are kept in the browser so they show at once on the next visit. Each has its own leaderboard under a fixed id (`c-` and 8 letters and digits), so renaming or republishing a city keeps its scores; saved games work as in the eight cities.
+
+The way in for editors is a button at the bottom of the main menu; set `ENTRY` at the top of the city editor section of `online.js` to `'tile'` to show it as a card after the cities instead.
+
+In the database, `editors` lists the approved players and `levels` holds every city (its drawing, status, admin note, and once published its id, unlock and order). Editors can only change their own drafts; submitting, withdrawing, publishing, sending back, unpublishing and reordering go through functions that check who is asking. Anyone can read published cities.
+
+To switch the city editor on, run `supabase/schema.sql` again in the SQL Editor (it keeps existing data). Until then, the hosted game works as before, and admins who open the city editor are told the database needs the update.

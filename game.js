@@ -1108,7 +1108,7 @@ function finishLeave(T) {
 }
 function deliver(S) {
   G.score++; stat.riders++; sfx('ride');
-  if (!G.relaxed) for (const [id, u] of Object.entries(UNLOCK)) {
+  if (!G.relaxed && !G.test) for (const [id, u] of Object.entries(UNLOCK)) {
     if (u.from === G.m.id && G.score === u.score && !isUnlocked(id)) {
       store.set('unlocked', [...(store.get('unlocked') || []), id]);
       (G.newly = G.newly || []).push(id);
@@ -1217,10 +1217,20 @@ const VIEW_N = 43, VIEW_MIN = .22;
 // an upgrade a week, so growth that only added a fixed amount could be kept up with forever; this can't.
 const FULL_N = VIEW_N, GROW = .15;
 const grown = () => G.fullT == null ? 1 : (1 + GROW) ** ((G.t - G.fullT) / (7 * DAY));
+// A city from the city editor (G.plan) has its stations where its editor put them, so its view is sized to fit
+// them instead, and widens toward the next one as it comes due.
+const fitF = S => Math.max((Math.abs(S.x) + 24) * 2 / G.pw, (Math.abs(S.y) + 20) * 2 / G.ph);
 function viewF() {
-  const gap = G.nextGap || 22, due = G.stations.length >= FULL_N ? 0 : clamp(1 - G.nextStation / gap, 0, 1);
-  let f = Math.sqrt((G.stations.length + due) / VIEW_N) + (G.extraF || 0);
-  for (const S of G.stations) f = Math.max(f, (Math.abs(S.x) + 24) * 2 / G.pw, (Math.abs(S.y) + 20) * 2 / G.ph);   // keeps the first stations and older saves in view
+  let f = 0;
+  if (G.plan) {
+    const nx = G.plan[G.planI];
+    for (const S of G.stations) f = Math.max(f, fitF(S));
+    if (nx) { const t0 = G.planI ? G.plan[G.planI - 1].t : 0, due = clamp(1 - (nx.t - G.t) / Math.max(DAY, nx.t - t0), 0, 1); f = Math.max(f, lerp(f, fitF(nx), due)); }
+  } else {
+    const gap = G.nextGap || 22, due = G.stations.length >= FULL_N ? 0 : clamp(1 - G.nextStation / gap, 0, 1);
+    f = Math.sqrt((G.stations.length + due) / VIEW_N) + (G.extraF || 0);
+    for (const S of G.stations) f = Math.max(f, fitF(S));   // keeps the first stations and older saves in view
+  }
   G.viewMax = Math.max(G.viewMax || 0, clamp(f, VIEW_MIN, 1));
   return G.viewMax;
 }
@@ -1298,7 +1308,10 @@ function addStation(shape, f) {
   if (!spot) spot = findSpot(rf);
   if (!spot && f) spot = findSpot(Math.min(1, f + .2));   // only the first stations pass f
   if (!spot) return null;
-  const S = { id: G.nid++, x: spot.x, y: spot.y, shape, wait: [], oc: 0, ix: false, born: G.t, pt: rnd(3, 8) };
+  return placeStation(spot.x, spot.y, shape);
+}
+function placeStation(x, y, shape) {
+  const S = { id: G.nid++, x, y, shape, wait: [], oc: 0, ix: false, born: G.t, pt: rnd(3, 8) };
   G.stations.push(S); G.routesDirty = true; if (G.t > 0) sfx('station', shape); return S;
 }
 function spawnPax(S) {
@@ -1316,7 +1329,10 @@ const PACE = { m0: 26, m1: 11, crowd: [3, 5], lonely: 3 };
 const busier = days => Math.min(3, 1 + G.R.ramp * Math.max(0, days - 21) / 7);
 function spawnTick(dt) {
   const days = G.t / DAY, k = G.R.spawn * busier(days) * grown();
-  if (G.stations.length >= FULL_N) {
+  if (G.plan) {      // a city from the city editor: its stations come on its own schedule, and it is complete after the last
+    while (G.planI < G.plan.length && G.plan[G.planI].t <= G.t) { const p = G.plan[G.planI++]; placeStation(p.x, p.y, p.shape); }
+    if (G.planI >= G.plan.length && G.fullT == null) { G.fullT = G.t; if (G.plan.length) toast('The city is complete: no new stations from now on, but riders keep coming faster', 4500); }
+  } else if (G.stations.length >= FULL_N) {
     if (G.fullT == null) { G.fullT = G.t; toast('The city is complete: no new stations from now on, but riders keep coming faster', 4500); }
   } else if ((G.nextStation -= dt) <= 0) {
     const had = G.specialsPlaced;
@@ -1348,27 +1364,101 @@ function crowd(dt) {
   }
 }
 
+// ---------- cities from the city editor ----------
+// Approved editors draw cities in the city editor (editor.js, hosted site only): the water, the stations that
+// arrive in each of weeks 1 to 20 and the pair of upgrades offered as each week ends. An admin publishes the
+// finished ones and online.js hands them to the game (addLevels). They join the menu after the eight cities,
+// each opened by the score an admin set on one of the eight, and play like any city except that the stations
+// come where and when their editor put them: the starting ones at once, and each week's others spread evenly
+// over that week in the order they were placed. After the last one the city is complete (see FULL_N).
+// Every city from the editor is played on the landscape play area, PW by PH, which is the area it was drawn on.
+const EXTENT = [-1190, -743.8, 1190, 743.8], LEVEL_WEEKS = 20;
+const SHAPES = COMMON.concat(['pentagon', 'star', 'diamond', 'cross', 'hexagon', 'drop']);
+const PACES = {      // how riders arrive: as in London, Seattle, Hong Kong and Sydney
+  calm:   { spawn: 1,    ramp: 0,   burst: 0,  pile: 0,   fail: 1 },
+  busy:   { spawn: 1.09, ramp: .06, burst: .5, pile: .1,  fail: .95 },
+  hectic: { spawn: 1.2,  ramp: .15, burst: 1,  pile: .25, fail: .85 },
+  brutal: { spawn: 1.35, ramp: .25, burst: .8, pile: .2,  fail: .85 },
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+function levelRules(L) {
+  const st = L.start || {}, n = (v, d, a, b) => clamp(Number.isFinite(+v) && v !== null && v !== '' ? Math.round(+v) : d, a, b);
+  const offers = Array.from({ length: LEVEL_WEEKS }, (_, i) => { const p = String((L.offers || [])[i] || ''); return /^[LXCI]{2}$/.test(p) && p[0] !== p[1] ? p : 'CI'; });
+  return { lines: n(st.lines, 3, 1, MAX_LINES), trains: n(st.trains, 3, 1, 9), cross: n(st.cross, 3, 0, 20), speed: L.speed === 'fast' ? 1.1 : 1,
+    ...(PACES[L.pace] || PACES.calm), spDay: Infinity, spGap: 1, special: [], offers: offers.join(' '), blurb: String(L.blurb || '').slice(0, 200) };
+}
+// The stations a level lists, cleaned up: each with its week (1 to 20) and whether it is there from the start.
+function levelStations(L) {
+  return (Array.isArray(L.stations) ? L.stations : []).filter(s => s && Number.isFinite(s.x) && Number.isFinite(s.y) && SHAPES.includes(s.shape)).map(s => {
+    const week = clamp(Math.round(s.week) || 1, 1, LEVEL_WEEKS);
+    return { x: clamp(s.x, -PW / 2, PW / 2), y: clamp(s.y, -PH / 2, PH / 2), shape: s.shape, week, start: !!s.start && week === 1 };
+  });
+}
+// When each station after the starting ones arrives: n in a week come at 1/(n+1), 2/(n+1) ... of the way through it.
+function levelPlan(L) {
+  const all = levelStations(L), plan = [];
+  for (let w = 1; w <= LEVEL_WEEKS; w++) {
+    const wk = all.filter(s => s.week === w && !s.start);
+    wk.forEach((s, i) => plan.push({ t: DAY * 7 * (w - 1 + (i + 1) / (wk.length + 1)), x: s.x, y: s.y, shape: s.shape }));
+  }
+  return plan;
+}
+function levelMap(id, L, info = {}) {
+  const by = info.author ? 'by ' + String(info.author).slice(0, 20) : '';
+  return { id, name: String(L.title || '').trim().slice(0, 40) || 'Untitled city', country: [String(L.region || '').trim().slice(0, 40), by].filter(Boolean).join(' · ') || 'Made in the city editor',
+    cross: L.cross === 'bridge' ? 'bridge' : 'tunnel', extent: EXTENT.slice(), water: (Array.isArray(L.water) ? L.water : []).filter(r => Array.isArray(r) && r.length >= 6 && r.every(Number.isFinite)),
+    custom: L, rules: levelRules(L), palette: PALETTES[L.palette] ? L.palette : 'london' };
+}
+// Published cities from online.js: [{ id, level, author, unlock: { from, score } | null }], in menu order. Each call
+// replaces the last list. The id is the city's leaderboard name.
+function addLevels(list) {
+  for (let i = MAPS.length - 1; i >= 0; i--) if (MAPS[i].custom) { delete UNLOCK[MAPS[i].id]; MAPS.splice(i, 1); }
+  for (const x of Array.isArray(list) ? list : []) {
+    if (!x || typeof x.id !== 'string' || !/^[a-z0-9-]{1,32}$/.test(x.id) || !x.level || typeof x.level !== 'object' || MAPS.some(m => m.id === x.id)) continue;
+    try { MAPS.push(levelMap(x.id, x.level, x)); } catch (e) { console.warn('Underline: skipped a city that would not load', x.id, e); continue; }
+    const u = x.unlock;
+    if (u && CITY_ORDER.includes(u.from) && u.score > 0) UNLOCK[x.id] = { from: u.from, score: Math.round(u.score) };
+  }
+  if (!G) buildMenu();
+}
+// A test game: a city from the editor played without saving, without a best score or the leaderboard, and without
+// unlocking anything. Its menu button says opts.back and calls opts.onExit, which takes the player back.
+let TEST = null;
+const mapOf = id => MAPS.find(m => m.id === id) || (TEST && TEST.id === id ? TEST : null);
+function testLevel(L, opts = {}) {
+  TEST = levelMap('test', L, opts);
+  startCity('test', true, { back: opts.back || 'Back', onExit: opts.onExit || null });
+}
+function leaveTest() {
+  const t = G && G.test; if (!t) return;
+  G = null; drag = null; TEST = null;
+  closeVeil(); $('#viewbar').hidden = true; $('#hud').hidden = true;
+  if (t.onExit) t.onExit(); else { showMenu(); buildMenu(); }
+}
+
 // ---------- game flow ----------
 // Every game starts in standard mode; relaxed mode is only reached by continuing after a station overflows.
-function startCity(id, fresh = true) {
-  const m = MAPS.find(x => x.id === id); if (!m) return;
+function startCity(id, fresh = true, test = null) {
+  const m = mapOf(id); if (!m) return;
   saveSeen = undefined; superseded = false; editDue = false;
-  prepMap(m); COLORS = PALETTES[m.id] || PALETTES.london;
-  G = { m, R: RULES[m.id] || RULES.london, relaxed: false, t: 0, day: 0, speed: 1, lastSpeed: 1, over: null, modal: null, paused: false,
+  prepMap(m); COLORS = PALETTES[m.palette || m.id] || PALETTES.london;
+  G = { m, R: m.rules || RULES[m.id] || RULES.london, test, relaxed: false, t: 0, day: 0, speed: 1, lastSpeed: 1, over: null, modal: null, paused: false,
     stations: [], lines: [], trains: [], score: 0, nid: 1, fx: [], linesOwned: 0, inv: {}, crossTotal: 0,
-    nextStation: 22, nextGap: 22, extraF: 0, viewMax: 0, fullT: null, routes: null, routesDirty: true, specialsPlaced: 0, segCache: new Map(), mask: null };
+    nextStation: 22, nextGap: 22, extraF: 0, viewMax: 0, fullT: null, routes: null, routesDirty: true, specialsPlaced: 0, segCache: new Map(), mask: null, plan: null, planI: 0 };
   G.linesOwned = G.R.lines; G.inv = { trains: G.R.trains, cars: 0, ix: 0 }; G.crossTotal = G.R.cross;
-  const tall = innerHeight > innerWidth * 1.15; G.pw = tall ? 900 : PW; G.ph = tall ? 1400 : PH;
+  const tall = !m.custom && innerHeight > innerWidth * 1.15; G.pw = tall ? 900 : PW; G.ph = tall ? 1400 : PH;
   G.mask = buildMask(m);
-  for (const sh of shuffle(COMMON.slice())) addStation(sh, VIEW_MIN);
+  if (m.custom) { for (const s of levelStations(m.custom)) if (s.start) placeStation(s.x, s.y, s.shape); G.plan = levelPlan(m.custom); }
+  else for (const sh of shuffle(COMMON.slice())) addStation(sh, VIEW_MIN);
   drag = null; cam.ready = false; hudDirty = true;
   $('#menu').hidden = true; $('#hud').hidden = false; closeVeil(); $('#viewbar').hidden = true;
-  $('#cityName').textContent = m.name;
+  $('#cityName').textContent = m.name + (test ? ' (test)' : '');
   setSpeed(1);
-  if (fresh) autosave();   // the new game is the saved one from the start
+  if (fresh) autosave();   // the new game is the saved one from the start (a test game is never saved)
 }
+const playAgain = () => startCity(G.m.id, true, G.test);
 function snapshot() {
-  if (!G || G.over) return null;
+  if (!G || G.over || G.test) return null;
   // a line still being drawn gets its train when the drag ends, so a save taken mid-drag leaves it out
   const live = l => !l.closing && l.st.length >= (l.loop ? 3 : 2) && !(drag && drag.fresh && drag.L === l);
   const inv = { ...G.inv }, pend = T => T.carOut ? T.carOut.length : 0, inc = new Map();
@@ -1389,7 +1479,7 @@ function snapshot() {
     return { line: L2.id, d: P2.stopD[bi], dir: dwellDir(P2, bi), v: 0, state: 'dwell', at: bi, tgt: bi, dwT: 0, act: .2, cars: T.cars - pend(T) + (inc.get(T) || 0), pax: [], to: null };
   });
   return { v: 1, map: G.m.id, relaxed: G.relaxed, pw: G.pw, ph: G.ph, t: G.t, day: G.day, speed: G.speed, lastSpeed: G.lastSpeed, score: G.score, nid: G.nid, linesOwned: G.linesOwned, inv,
-    crossTotal: G.crossTotal, nextStation: G.nextStation, nextGap: G.nextGap, extraF: G.extraF, viewMax: G.viewMax, fullT: G.fullT, crowdT: G.crowdT, specialsPlaced: G.specialsPlaced, modal: G.modal,
+    crossTotal: G.crossTotal, nextStation: G.nextStation, nextGap: G.nextGap, extraF: G.extraF, viewMax: G.viewMax, fullT: G.fullT, crowdT: G.crowdT, specialsPlaced: G.specialsPlaced, planI: G.planI, modal: G.modal,
     stations: G.stations.map(s => ({ id: s.id, x: s.x, y: s.y, shape: s.shape, wait: s.wait.map(p => p.dest), oc: s.oc, ix: s.ix, born: s.born, pt: s.pt })),
     lines: G.lines.filter(live).map(l => ({ id: l.id, ci: l.ci, st: l.st.map(x => x.id), loop: l.loop, flips: [...l.flips].map(([k, v]) => [k, +v]), keep: [...(l.keep || [])] })),
     trains: kept.map(t => ({ line: t.line.id, d: t.d, dir: t.dir, v: t.v, state: t.state, at: t.at, tgt: t.tgt, dwT: t.dwT, act: t.act, cars: t.cars + (inc.get(t) || 0), pax: t.pax.map(p => p.dest),
@@ -1404,6 +1494,7 @@ function restore(d) {
   Object.assign(G, { relaxed: !!d.relaxed, pw: d.pw || PW, ph: d.ph || PH, t: d.t, day: d.day, score: d.score, nid: Math.max(d.nid || 1, ...ids.map(i => i + 1)),
     linesOwned: d.linesOwned ?? G.linesOwned, inv: { trains: 0, cars: 0, ix: 0, ...d.inv }, crossTotal: d.crossTotal ?? G.crossTotal, nextStation: d.nextStation ?? G.nextStation,
     nextGap: d.nextGap || 22, extraF: d.extraF || 0, viewMax: d.viewMax || 0, fullT: d.fullT ?? null, crowdT: d.crowdT, specialsPlaced: d.specialsPlaced || 0, lastSpeed: d.lastSpeed || 1 });
+  if (G.plan) G.planI = Number.isFinite(d.planI) ? clamp(d.planI, 0, G.plan.length) : G.plan.filter(p => p.t <= d.t).length;
   G.stations = d.stations.map(s => ({ ...s, oc: s.oc || 0, wait: (s.wait || []).map(x => ({ dest: x })) }));
   const byId = new Map(G.stations.map(s => [s.id, s]));
   G.lines = d.lines.map(l => ({ id: l.id, ci: l.ci, st: l.st.map(i => byId.get(i)).filter(Boolean), loop: l.loop, flips: new Map((l.flips || []).map(f => Array.isArray(f) ? [f[0], +f[1]] : [f, 1])), keep: new Map(l.keep || []), shapeAt: new Map(), segs: [], hd: [], path: null, closing: false, sig: '' }))
@@ -1433,7 +1524,7 @@ function bestOf(id) {
   const loc = store.get('best.' + id), on = ULX().best?.(id);
   return on && (!loc || on.score > loc.score) ? on : loc;
 }
-const cityName = id => (MAPS.find(m => m.id === id) || {}).name || id;
+const cityName = id => (mapOf(id) || {}).name || id;
 // Open from the start, reached by score (before any relaxed continuation, on this browser or the signed-in account),
 // or already played before unlocks existed.
 function isUnlocked(id) {
@@ -1520,7 +1611,7 @@ function staleCard() {
   const sv = readSave(), sm = sv && MAPS.find(m => m.id === sv.map);
   G.paused = true;
   openVeil(`<h2>Saved in another tab</h2><p>Underline saved from another tab after this one, so this tab stopped saving rather than put an older game over it.</p>
-    <p>${sm ? `The saved game is ${sm.name}${sv.relaxed ? ' (relaxed)' : ''}: week ${Math.floor(sv.day / 7) + 1}, ${DAYN[sv.day % 7]}, ${sv.score} riders.` : 'No game is saved now.'}</p>
+    <p>${sm ? `The saved game is ${esc(sm.name)}${sv.relaxed ? ' (relaxed)' : ''}: week ${Math.floor(sv.day / 7) + 1}, ${DAYN[sv.day % 7]}, ${sv.score} riders.` : 'No game is saved now.'}</p>
     <div class="row">${sv ? '<button class="btn pri" id="stLoad">Load the saved game</button>' : ''}<button class="btn${sv ? '' : ' pri'}" id="stKeep">Keep playing this one</button><button class="btn" id="toCities">Main menu</button></div>
     <p class="small">Keep playing this one and it becomes the saved game instead.</p>`);
   staleOpen = true;
@@ -1535,7 +1626,7 @@ window.addEventListener('storage', e => {
   else menuStale = true;   // the menu's Resume tile is out of date
 });
 function showMenu() { closeVeil(); $('#viewbar').hidden = true; $('#hud').hidden = true; $('#menu').hidden = false; }
-function toMenu() { autosave(); G = null; drag = null; showMenu(); buildMenu(); }
+function toMenu() { if (G && G.test) { leaveTest(); return; } autosave(); G = null; drag = null; showMenu(); buildMenu(); }
 function setSpeed(s, byPlayer = false) {
   if (!G) return;
   G.speed = s; if (s) G.lastSpeed = s; hudDirty = true;
@@ -1587,29 +1678,30 @@ function showWeek() {
 }
 function gameOver(S) {
   G.over = { S, at: performance.now() }; sfx('over');
-  clearSave();
-  const bk = 'best.' + G.m.id, prev = bestOf(G.m.id);
+  const test = G.test, bk = 'best.' + G.m.id, prev = test ? null : bestOf(G.m.id);
   const rec = { score: G.score, days: Math.floor(G.t / DAY) };
-  const isBest = !prev || G.score > prev.score;
+  const isBest = !test && (!prev || G.score > prev.score);
+  if (!test) clearSave();
   if (isBest) store.set(bk, rec);
   const info = { city: G.m.id, name: G.m.name, score: G.score, days: rec.days, isBest };
   saveStats();
-  ULX().over?.(info);
+  if (!test) ULX().over?.(info);
   setTimeout(() => {
     if (!G || !G.over) return;
     const d = Math.floor(G.t / DAY), wk = Math.floor(d / 7), dd = d % 7;
-    openVeil(`<h2>A station overflowed</h2><p>Riders waited too long and ${G.m.name}'s network shut down.</p>
-      <div class="stat">${G.score}</div><p>riders carried in ${wk} week${wk === 1 ? '' : 's'} and ${dd} day${dd === 1 ? '' : 's'}${isBest ? ', a new best for ' + G.m.name : prev ? ' (best ' + prev.score + ')' : ''}.
+    const nm = esc(G.m.name);
+    openVeil(`<h2>A station overflowed</h2><p>Riders waited too long and ${nm}'s network shut down.${test ? ' This was a test game: it isn\'t saved or ranked.' : ''}</p>
+      <div class="stat">${G.score}</div><p>riders carried in ${wk} week${wk === 1 ? '' : 's'} and ${dd} day${dd === 1 ? '' : 's'}${isBest ? ', a new best for ' + nm : prev ? ' (best ' + prev.score + ')' : ''}.
       ${G.stations.length} stations, ${G.lines.filter(l => !l.closing).length} lines, ${G.trains.length + G.inv.trains} trains.</p>
-      ${G.newly ? `<p class="unl"><svg class="lock" width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><rect x="1.5" y="7.5" width="13" height="9.5" rx="2" fill="currentColor"/><path d="M4.5 7.5V5a3.5 3.5 0 0 1 7 0" fill="none" stroke="currentColor" stroke-width="2"/></svg><span><b>${G.newly.map(cityName).join(' and ')} unlocked.</b> Find ${G.newly.length > 1 ? 'them' : 'it'} in the main menu.</span></p>` : ''}
-      <div class="row"><button class="btn pri" id="again">Play again</button><button class="btn" id="viewMap">View map</button><button class="btn" id="relax">Continue in relaxed mode</button><button class="btn" id="toCities">Main menu</button></div>
+      ${G.newly ? `<p class="unl"><svg class="lock" width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><rect x="1.5" y="7.5" width="13" height="9.5" rx="2" fill="currentColor"/><path d="M4.5 7.5V5a3.5 3.5 0 0 1 7 0" fill="none" stroke="currentColor" stroke-width="2"/></svg><span><b>${G.newly.map(id => esc(cityName(id))).join(' and ')} unlocked.</b> Find ${G.newly.length > 1 ? 'them' : 'it'} in the main menu.</span></p>` : ''}
+      <div class="row"><button class="btn pri" id="again">Play again</button><button class="btn" id="viewMap">View map</button><button class="btn" id="relax">Continue in relaxed mode</button><button class="btn" id="toCities">${test ? esc(test.back) : 'Main menu'}</button></div>
       <p class="small">View map shows the whole network as it stood when the station overflowed, frozen, to look over or screenshot. Relaxed mode keeps this network running with no overcrowding. Riders carried from then on don't go on a leaderboard or count toward unlocking cities.</p>`);
-    $('#again').onclick = () => startCity(G.m.id);
+    $('#again').onclick = playAgain;
     $('#viewMap').onclick = () => viewMap(true);
     $('#relax').onclick = continueRelaxed;
     $('#toCities').onclick = toMenu;
     $('#again').focus();
-    ULX().card?.($('#card'), info);
+    if (!test) ULX().card?.($('#card'), info);
   }, 1600);
 }
 // After a station overflows: the same network carries on and no station can overflow again. The score at the
@@ -1634,11 +1726,11 @@ function pauseMenu() {
   if (G && G.over && G.over.view) { viewMap(false); return; }
   if (!G || G.over || G.modal) return;
   G.paused = true; autosave();
-  openVeil(`<h2>Paused</h2><p>${G.m.name}${G.relaxed ? ' (relaxed)' : ''}, ${G.score} riders so far.</p>
-    <div class="row"><button class="btn pri" id="resume">Resume</button><button class="btn" id="restart">Restart</button><button class="btn" id="toCities">Main menu</button></div>
+  openVeil(`<h2>Paused</h2><p>${esc(G.m.name)}${G.test ? ' (test game)' : G.relaxed ? ' (relaxed)' : ''}, ${G.score} riders so far.</p>
+    <div class="row"><button class="btn pri" id="resume">Resume</button><button class="btn" id="restart">Restart</button><button class="btn" id="toCities">${G.test ? esc(G.test.back) : 'Main menu'}</button></div>
     <details class="ctl"><summary>Controls</summary><ul>${controlsHTML()}</ul></details>`);
   $('#resume').onclick = () => { G.paused = false; closeVeil(); };
-  $('#restart').onclick = () => startCity(G.m.id);
+  $('#restart').onclick = playAgain;
   $('#toCities').onclick = toMenu;
   $('#resume').focus();
 }
@@ -2364,17 +2456,17 @@ const LOCK = '<svg class="lock" width="16" height="18" viewBox="0 0 16 18" aria-
 function buildMenu() {
   const g = $('#cities'), sv = readSave(), sm = sv && MAPS.find(m => m.id === sv.map);
   menuStale = false;
-  const resume = sm ? `<div class="cityc resume" data-resume="1"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">Resume ${sm.name}</span><span class="ct">Saved game${sv.relaxed ? ', relaxed' : ''}: week ${Math.floor(sv.day / 7) + 1}, ${DAYN[sv.day % 7]}</span><span class="blurb">${sv.score} riders so far on ${sv.lines.length} line${sv.lines.length === 1 ? '' : 's'}.</span>
+  const resume = sm ? `<div class="cityc resume" data-resume="1"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">Resume ${esc(sm.name)}</span><span class="ct">Saved game${sv.relaxed ? ', relaxed' : ''}: week ${Math.floor(sv.day / 7) + 1}, ${DAYN[sv.day % 7]}</span><span class="blurb">${sv.score} riders so far on ${sv.lines.length} line${sv.lines.length === 1 ? '' : 's'}.</span>
     <span class="rbtns"><button class="btn pri" data-act="resume">Resume</button><button class="btn" data-act="restart">Restart</button></span></span></div>` : '';
   const cities = CITY_ORDER.map(id => MAPS.find(m => m.id === id)).filter(Boolean).concat(MAPS.filter(m => !CITY_ORDER.includes(m.id)));
   g.innerHTML = resume + cities.map(m => {
-    const R = RULES[m.id] || RULES.london, b = bestOf(m.id);
+    const R = m.rules || RULES[m.id] || RULES.london, b = bestOf(m.id), made = m.custom ? ' made' : '';
     if (!isUnlocked(m.id)) {
       const u = UNLOCK[m.id], fb = bestOf(u.from);
-      return `<div class="cityc locked" data-locked="${m.id}"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">${LOCK}${m.name}</span><span class="ct">${m.country}</span><span class="blurb">${R.blurb}</span><span class="best">Score ${u.score} in ${cityName(u.from)} to unlock${fb ? ` (your best there: ${fb.score})` : ''}.</span></span></div>`;
+      return `<div class="cityc locked${made}" data-locked="${m.id}"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">${LOCK}${esc(m.name)}</span><span class="ct">${esc(m.country)}</span><span class="blurb">${esc(R.blurb)}</span><span class="best">Score ${u.score} in ${esc(cityName(u.from))} to unlock${fb ? ` (your best there: ${fb.score})` : ''}.</span></span></div>`;
     }
-    return `<button class="cityc" data-id="${m.id}"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">${m.name}</span><span class="ct">${m.country}</span><span class="blurb">${R.blurb}</span><span class="best">${b ? 'Best: ' + b.score + ' riders' : 'Not played yet'}</span></span></button>`;
-  }).join('') + '<div class="cityc soon"><div class="soonart" aria-hidden="true"><svg viewBox="0 0 160 90"><path d="M14 68h44l28-28h60" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-dasharray="2 12"/><circle cx="14" cy="68" r="8" fill="none" stroke="currentColor" stroke-width="4"/><rect x="78" y="32" width="16" height="16" fill="none" stroke="currentColor" stroke-width="4"/><path d="M146 30l9 16h-18z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/></svg></div><span class="tx"><span class="nm">Coming soon</span><span class="blurb">More cities are on the way.</span></span></div>'.repeat(COMING_SOON);
+    return `<button class="cityc${made}" data-id="${m.id}"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">${esc(m.name)}</span><span class="ct">${esc(m.country)}</span><span class="blurb">${esc(R.blurb)}</span><span class="best">${b ? 'Best: ' + b.score + ' riders' : 'Not played yet'}</span></span></button>`;
+  }).join('') + '<div class="cityc soon"><div class="soonart" aria-hidden="true"><svg viewBox="0 0 160 90"><path d="M14 68h44l28-28h60" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-dasharray="2 12"/><circle cx="14" cy="68" r="8" fill="none" stroke="currentColor" stroke-width="4"/><rect x="78" y="32" width="16" height="16" fill="none" stroke="currentColor" stroke-width="4"/><path d="M146 30l9 16h-18z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/></svg></div><span class="tx"><span class="nm">Coming soon</span><span class="blurb">More cities are on the way.</span></span></div>'.repeat(MAPS.some(m => m.custom) ? 0 : COMING_SOON);   // cities from the editor take its place
   const rb = g.querySelector('[data-resume]');
   if (rb) {
     rb.querySelector('[data-act=resume]').onclick = resumeSave;
@@ -2423,6 +2515,9 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) autos
 window.addEventListener('pagehide', autosave);
 document.addEventListener('freeze', autosave);   // Chrome freezing a background tab, which may then be discarded
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
-window.UL = { menu() { if (!G) buildMenu(); }, get playing() { return !!G; }, saveStats, lifetime };
+window.UL = { menu() { if (!G) buildMenu(); }, get playing() { return !!G; }, saveStats, lifetime, addLevels, test: testLevel,
+  // for the city editor (editor.js)
+  lib: { PW, PH, EXTENT, VIEW_MIN, DAY, ST_R, IX_PAD, LW, MAX_LINES, LEVEL_WEEKS, PAPER, WATER, SHORE, INK, CASE, ALERT, COMMON, SHAPES, PALETTES, PACES, CITY_ORDER, RULES, UNLOCK,
+    shapePath, prepMap, buildMask, levelPlan, levelStations, cityName, maps: () => MAPS.filter(m => !m.custom), bestOf } };
 window.__ul = { RULES, PACE, UNLOCK, get G() { return G; }, start: startCity, snapshot, restore, resumeSave, get saving() { return { superseded, staleOpen, editDue, seen: saveSeen === undefined ? 'unset' : saveSeen === null ? 'empty' : 'set' }; }, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned = Math.min(MAX_LINES, G.linesOwned + 1); else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, laneCmp, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, editOK, portCap, updCam, viewF, teeParts, ghostSegs, addTrainAt, mkTrain, startDir, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, boardOK, nextOf, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam };
 })();

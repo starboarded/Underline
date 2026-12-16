@@ -9,10 +9,13 @@
 -- player_stats  time played and riders delivered per player and game, and when they last played.
 -- guest_stats   the same, added together for everyone playing while signed out ("General users").
 -- admins        accounts that may see everyone's stats.
+-- editors       accounts an admin lets use the city editor (admins always can).
+-- levels        cities made in the city editor: drafts, cities in review and the published ones the game loads.
 --
 -- Anyone can read usernames and scores. Signed-in people can only write their own rows.
 -- A score only ever goes up: a lower score sent later changes nothing.
 -- Stats only grow, through add_play() and add_guest_play(), and only their owner and admins can read them.
+-- Editors change only their own drafts; submitting, publishing and the rest go through the functions at the end.
 
 create table if not exists public.players (
   id uuid primary key references auth.users (id) on delete cascade,
@@ -53,11 +56,12 @@ begin
     end if;
   end if;
 
-  -- Underline: eight cities; meta.days is how many in-game days the run lasted.
-  -- New stations and riders arrive at a bounded rate, so riders carried stay
-  -- well under 2 x (days + 5)^2 in any real game.
+  -- Underline: eight cities, and the published cities from the city editor (levels.slug); meta.days is how
+  -- many in-game days the run lasted. New stations and riders arrive at a bounded rate, so riders carried
+  -- stay well under 2 x (days + 5)^2 in any real game.
   if new.game = 'underline' then
-    if new.level not in ('london', 'paris', 'newyork', 'hongkong', 'istanbul', 'sydney', 'seattle', 'budapest') then
+    if new.level not in ('london', 'paris', 'newyork', 'hongkong', 'istanbul', 'sydney', 'seattle', 'budapest')
+       and not exists (select 1 from public.levels l where l.slug = new.level and l.status = 'published') then
       raise exception 'unknown Underline city: %', new.level;
     end if;
     if jsonb_typeof(new.meta -> 'days') is distinct from 'number' then
@@ -242,6 +246,257 @@ revoke all on function public.add_guest_play(text, integer, integer) from public
 grant execute on function public.add_guest_play(text, integer, integer) to anon;
 revoke all on function public.is_admin() from public, anon;
 grant execute on function public.is_admin() to authenticated;
+
+-- ---------- city editor ----------
+-- Admins let accounts use the city editor by username, from the Admin screen (add_editor, remove_editor).
+-- An editor's cities start as drafts that only they and admins can see, and only they can change. They submit a
+-- draft for review (submit_level) and can take it back to keep working on it (withdraw_level). An admin
+-- test-plays it, then publishes it (publish_level), which puts it in everyone's game, opened by a score on one of
+-- the eight cities or open from the start, or sends it back with a note (return_level). A published city can be
+-- taken out of the game again (unpublish_level) or moved in the menu (reorder_levels). Its slug is the name its
+-- scores are kept under, and it stays the same if it is published again.
+
+create table if not exists public.editors (
+  player_id uuid primary key references public.players (id) on delete cascade,
+  added_at timestamptz not null default now()
+);
+
+create table if not exists public.levels (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references public.players (id) on delete cascade,
+  title text not null default 'Untitled city',
+  status text not null default 'draft',
+  data jsonb not null default '{}'::jsonb,   -- the city as the game plays it: details, water, stations, offers
+  grid text,                                 -- the editor's painted water, which the water in data is traced from
+  admin_note text,                           -- why an admin sent it back
+  slug text,                                 -- set when first published; the city's name on the leaderboards
+  unlock_from text,                          -- set when published: the city whose score opens it (none: always open)
+  unlock_score integer,
+  sort integer,                              -- order in the menu among published cities
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  submitted_at timestamptz,
+  published_at timestamptz,
+  constraint level_status check (status in ('draft', 'submitted', 'published')),
+  constraint level_title check (char_length(title) between 1 and 60),
+  constraint level_data check (jsonb_typeof(data) = 'object' and octet_length(data::text) <= 400000),
+  constraint level_grid check (grid is null or octet_length(grid) <= 400000),
+  constraint level_note check (admin_note is null or char_length(admin_note) <= 1000),
+  constraint level_slug check (slug is null or slug ~ '^c-[a-z0-9]{8}$'),
+  constraint level_unlock check (unlock_from is null or (unlock_from in ('london', 'paris', 'newyork', 'hongkong', 'istanbul', 'sydney', 'seattle', 'budapest') and unlock_score between 1 and 100000))
+);
+create unique index if not exists levels_slug_key on public.levels (slug);
+create index if not exists levels_owner on public.levels (owner_id, updated_at desc);
+create index if not exists levels_status on public.levels (status, sort);
+
+-- True for accounts that may use the city editor: editors and admins.
+create or replace function public.is_editor() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.editors where player_id = (select auth.uid())) or public.is_admin();
+$$;
+
+-- Stamps every change, and keeps each editor to 50 cities.
+create or replace function public.levels_guard() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if tg_op = 'INSERT' then
+    if (select count(*) from public.levels where owner_id = new.owner_id) >= 50 then
+      raise exception 'an editor can have at most 50 cities';
+    end if;
+    new.created_at := now();
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists levels_guard on public.levels;
+create trigger levels_guard before insert or update on public.levels
+  for each row execute function public.levels_guard();
+
+alter table public.editors enable row level security;
+alter table public.levels enable row level security;
+
+drop policy if exists "See whether you are an editor, or all for admins" on public.editors;
+create policy "See whether you are an editor, or all for admins" on public.editors
+  for select to authenticated using (player_id = (select auth.uid()) or (select public.is_admin()));
+
+drop policy if exists "Published cities are public" on public.levels;
+create policy "Published cities are public" on public.levels
+  for select to anon, authenticated using (status = 'published');
+drop policy if exists "Your own cities, or all for admins" on public.levels;
+create policy "Your own cities, or all for admins" on public.levels
+  for select to authenticated using (owner_id = (select auth.uid()) or (select public.is_admin()));
+drop policy if exists "Editors start cities" on public.levels;
+create policy "Editors start cities" on public.levels
+  for insert to authenticated with check (owner_id = (select auth.uid()) and status = 'draft' and (select public.is_editor()));
+drop policy if exists "Editors change their drafts" on public.levels;
+create policy "Editors change their drafts" on public.levels
+  for update to authenticated using (owner_id = (select auth.uid()) and status = 'draft' and (select public.is_editor()))
+  with check (owner_id = (select auth.uid()) and status = 'draft');
+drop policy if exists "Delete your drafts, or any city as an admin" on public.levels;
+create policy "Delete your drafts, or any city as an admin" on public.levels
+  for delete to authenticated using ((owner_id = (select auth.uid()) and status = 'draft') or (select public.is_admin()));
+
+revoke all on public.editors, public.levels from anon, authenticated;
+grant select on public.editors to authenticated;
+grant select on public.levels to anon, authenticated;
+grant insert (owner_id, title, data, grid) on public.levels to authenticated;
+grant update (title, data, grid) on public.levels to authenticated;
+grant delete on public.levels to authenticated;
+
+-- What a city's row looks like after a change of status.
+create or replace function public.level_state(r public.levels) returns jsonb
+language sql stable set search_path = '' as $$
+  select jsonb_build_object('id', r.id, 'status', r.status, 'slug', r.slug, 'unlock_from', r.unlock_from, 'unlock_score', r.unlock_score,
+    'sort', r.sort, 'admin_note', r.admin_note, 'updated_at', r.updated_at, 'submitted_at', r.submitted_at, 'published_at', r.published_at);
+$$;
+
+-- Admins: let a player use the city editor, by username; returns the username as it is spelled.
+create or replace function public.add_editor(p_username text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare
+  pid uuid;
+  uname text;
+begin
+  if not public.is_admin() then
+    raise exception 'only admins can add editors' using errcode = '42501';
+  end if;
+  select id, username into pid, uname from public.players where lower(username) = lower(trim(p_username));
+  if pid is null then
+    raise exception 'no player is called %', trim(p_username) using errcode = 'P0002';
+  end if;
+  insert into public.editors (player_id) values (pid) on conflict do nothing;
+  return uname;
+end $$;
+
+create or replace function public.remove_editor(p_player uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_admin() then
+    raise exception 'only admins can remove editors' using errcode = '42501';
+  end if;
+  delete from public.editors where player_id = p_player;
+end $$;
+
+-- Editors: send your own draft for review, or take it back from review.
+create or replace function public.submit_level(p_id uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  r public.levels;
+begin
+  select * into r from public.levels where id = p_id for update;
+  if r.id is null or r.owner_id is distinct from auth.uid() or r.status <> 'draft' or not public.is_editor() then
+    raise exception 'only your own drafts can be submitted' using errcode = '42501';
+  end if;
+  if jsonb_typeof(r.data -> 'stations') is distinct from 'array' or jsonb_array_length(r.data -> 'stations') < 2
+     or jsonb_typeof(r.data -> 'water') is distinct from 'array' then
+    raise exception 'this city is not finished: it needs its water and at least 2 stations' using errcode = '22023';
+  end if;
+  update public.levels set status = 'submitted', submitted_at = now() where id = p_id returning * into r;
+  return public.level_state(r);
+end $$;
+
+create or replace function public.withdraw_level(p_id uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  r public.levels;
+begin
+  update public.levels set status = 'draft'
+    where id = p_id and owner_id = auth.uid() and status = 'submitted'
+    returning * into r;
+  if r.id is null then
+    raise exception 'only your own cities in review can be withdrawn' using errcode = '42501';
+  end if;
+  return public.level_state(r);
+end $$;
+
+-- Admins: publish a city in review (or change a published one's unlock). p_from null: always open.
+create or replace function public.publish_level(p_id uuid, p_from text, p_score integer) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  r public.levels;
+begin
+  if not public.is_admin() then
+    raise exception 'only admins can publish cities' using errcode = '42501';
+  end if;
+  if p_from is not null and (p_from not in ('london', 'paris', 'newyork', 'hongkong', 'istanbul', 'sydney', 'seattle', 'budapest')
+     or p_score is null or p_score < 1 or p_score > 100000) then
+    raise exception 'unlock with a score from 1 to 100000 on one of the eight cities' using errcode = '22023';
+  end if;
+  update public.levels
+    set status = 'published',
+        slug = coalesce(slug, 'c-' || substr(replace(id::text, '-', ''), 1, 8)),
+        unlock_from = p_from,
+        unlock_score = case when p_from is null then null else p_score end,
+        sort = coalesce(sort, (select coalesce(max(l.sort), 0) + 1 from public.levels l where l.status = 'published')),
+        published_at = coalesce(published_at, now()),
+        admin_note = null
+    where id = p_id and status in ('submitted', 'published')
+    returning * into r;
+  if r.id is null then
+    raise exception 'only cities in review or published can be published' using errcode = '22023';
+  end if;
+  return public.level_state(r);
+end $$;
+
+-- Admins: send a city in review, or a published one, back to its editor as a draft, with a note.
+create or replace function public.return_level(p_id uuid, p_note text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  r public.levels;
+begin
+  if not public.is_admin() then
+    raise exception 'only admins can send cities back' using errcode = '42501';
+  end if;
+  update public.levels set status = 'draft', admin_note = nullif(left(trim(coalesce(p_note, '')), 1000), '')
+    where id = p_id and status in ('submitted', 'published')
+    returning * into r;
+  if r.id is null then
+    raise exception 'only cities in review or published can be sent back' using errcode = '22023';
+  end if;
+  return public.level_state(r);
+end $$;
+
+-- Admins: take a published city out of the game; it goes back to waiting for review.
+create or replace function public.unpublish_level(p_id uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  r public.levels;
+begin
+  if not public.is_admin() then
+    raise exception 'only admins can unpublish cities' using errcode = '42501';
+  end if;
+  update public.levels set status = 'submitted' where id = p_id and status = 'published' returning * into r;
+  if r.id is null then
+    raise exception 'that city is not published' using errcode = '22023';
+  end if;
+  return public.level_state(r);
+end $$;
+
+-- Admins: the published cities in their new menu order.
+create or replace function public.reorder_levels(p_ids uuid[]) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_admin() then
+    raise exception 'only admins can reorder cities' using errcode = '42501';
+  end if;
+  update public.levels l set sort = o.n
+    from unnest(p_ids) with ordinality as o(id, n)
+    where l.id = o.id and l.status = 'published';
+end $$;
+
+revoke all on function public.is_editor() from public, anon;
+grant execute on function public.is_editor() to authenticated;
+revoke all on function public.level_state(public.levels) from public, anon, authenticated;
+do $$
+declare
+  f text;
+begin
+  foreach f in array array['add_editor(text)', 'remove_editor(uuid)', 'submit_level(uuid)', 'withdraw_level(uuid)',
+    'publish_level(uuid, text, integer)', 'return_level(uuid, text)', 'unpublish_level(uuid)', 'reorder_levels(uuid[])'] loop
+    execute format('revoke all on function public.%s from public, anon', f);
+    execute format('grant execute on function public.%s to authenticated', f);
+  end loop;
+end $$;
 
 -- Admins. Add an account by its username (it must have picked one first), then run this file again.
 insert into public.admins (player_id)
