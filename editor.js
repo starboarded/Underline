@@ -687,7 +687,7 @@ function noteUI() {
   let h = '';
   if (E.opts.note) h = E.opts.note;
   else if (r.status === 'submitted') h = '<b>Submitted for review.</b> An admin will test it and may publish it to the game. Withdraw it to make changes.';
-  else if (r.status === 'published') h = '<b>Published:</b> this city is in the game. Make a copy from your list of cities to work on a new version.';
+  else if (r.status === 'published') h = '<b>Published:</b> this city is in the game. To change it, ask an admin to send it back to you; or make a copy from your list of cities to start a new one from it.';
   else if (r.admin_note && !E.ro) h = `<b>Sent back by an admin:</b> ${esc(r.admin_note)}`;
   n.innerHTML = h; n.hidden = !h;
 }

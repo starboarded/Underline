@@ -482,7 +482,7 @@ function entryUI() {
 }
 
 const LV_COLS = 'id,title,status,data,admin_note,slug,unlock_from,unlock_score,sort,owner_id,created_at,updated_at,submitted_at,published_at';
-const lvErr = e => !e ? 'something went wrong' : e.code === '42501' ? "this account can't change it (is it still an editor's draft?)" : /at most 50/.test(e.message || '') ? 'you have 50 cities already: delete one first'
+const lvErr = e => !e ? 'something went wrong' : e.code === '42501' ? "this account can't save cities: check you're signed in and still an editor" : /at most 50/.test(e.message || '') ? 'you have 50 cities already: delete one first'
   : e.code === '23514' ? 'the city is too big to save' : /fetch|network|load failed/i.test(e.message || '') || !e.code ? 'check your connection' : e.message;
 const stLabel = r => r.status === 'submitted' ? ['submitted', 'In review'] : r.status === 'published' ? ['published', 'Published'] : r.admin_note ? ['back', 'Sent back'] : ['', 'Draft'];
 let lvs = [];          // the cities on screen, own or (admins) everyone's

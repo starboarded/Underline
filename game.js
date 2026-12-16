@@ -63,6 +63,7 @@ const UNLOCK = {
   sydney:   { from: 'hongkong', score: 450 },
 };
 const COMING_SOON = 1;   // placeholder tiles for cities still to come
+const EDITOR_CITIES = 'mixed';   // published cities from the city editor: 'mixed' after the eight cities, or 'section' under a heading of their own
 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -1407,7 +1408,15 @@ function levelMap(id, L, info = {}) {
   const by = info.author ? 'by ' + String(info.author).slice(0, 20) : '';
   return { id, name: String(L.title || '').trim().slice(0, 40) || 'Untitled city', country: [String(L.region || '').trim().slice(0, 40), by].filter(Boolean).join(' · ') || 'Made in the city editor',
     cross: L.cross === 'bridge' ? 'bridge' : 'tunnel', extent: EXTENT.slice(), water: (Array.isArray(L.water) ? L.water : []).filter(r => Array.isArray(r) && r.length >= 6 && r.every(Number.isFinite)),
-    custom: L, rules: levelRules(L), palette: PALETTES[L.palette] ? L.palette : 'london' };
+    custom: L, rules: levelRules(L), palette: PALETTES[L.palette] ? L.palette : 'london', ver: levelVer(L) };
+}
+// A short fingerprint of what a game in progress depends on (water, stations, upgrades, start), so a saved game
+// of a city whose editor has since changed it isn't resumed on the new map.
+function levelVer(L) {
+  const t = JSON.stringify([L.water, L.stations, L.offers, L.start, L.pace, L.speed, L.cross]);
+  let h = 2166136261;
+  for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(36);
 }
 // Published cities from online.js: [{ id, level, author, unlock: { from, score } | null }], in menu order. Each call
 // replaces the last list. The id is the city's leaderboard name.
@@ -1478,7 +1487,7 @@ function snapshot() {
     P2.st.forEach((S, k) => { const d = Math.hypot(S.x - T.leaving.x, S.y - T.leaving.y); if (d < bd) { bd = d; bi = k; } });
     return { line: L2.id, d: P2.stopD[bi], dir: dwellDir(P2, bi), v: 0, state: 'dwell', at: bi, tgt: bi, dwT: 0, act: .2, cars: T.cars - pend(T) + (inc.get(T) || 0), pax: [], to: null };
   });
-  return { v: 1, map: G.m.id, relaxed: G.relaxed, pw: G.pw, ph: G.ph, t: G.t, day: G.day, speed: G.speed, lastSpeed: G.lastSpeed, score: G.score, nid: G.nid, linesOwned: G.linesOwned, inv,
+  return { v: 1, map: G.m.id, ver: G.m.ver, relaxed: G.relaxed, pw: G.pw, ph: G.ph, t: G.t, day: G.day, speed: G.speed, lastSpeed: G.lastSpeed, score: G.score, nid: G.nid, linesOwned: G.linesOwned, inv,
     crossTotal: G.crossTotal, nextStation: G.nextStation, nextGap: G.nextGap, extraF: G.extraF, viewMax: G.viewMax, fullT: G.fullT, crowdT: G.crowdT, specialsPlaced: G.specialsPlaced, planI: G.planI, modal: G.modal,
     stations: G.stations.map(s => ({ id: s.id, x: s.x, y: s.y, shape: s.shape, wait: s.wait.map(p => p.dest), oc: s.oc, ix: s.ix, born: s.born, pt: s.pt })),
     lines: G.lines.filter(live).map(l => ({ id: l.id, ci: l.ci, st: l.st.map(x => x.id), loop: l.loop, flips: [...l.flips].map(([k, v]) => [k, +v]), keep: [...(l.keep || [])] })),
@@ -2454,19 +2463,25 @@ function drawPreview(c, m) {
 }
 const LOCK = '<svg class="lock" width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><rect x="1.5" y="7.5" width="13" height="9.5" rx="2" fill="currentColor"/><path d="M4.5 7.5V5a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
 function buildMenu() {
-  const g = $('#cities'), sv = readSave(), sm = sv && MAPS.find(m => m.id === sv.map);
+  const g = $('#cities'), sv = readSave(), sm0 = sv && MAPS.find(m => m.id === sv.map), sm = sm0 && (!sm0.custom || sv.ver === sm0.ver) ? sm0 : null;   // not a changed editor city
   menuStale = false;
   const resume = sm ? `<div class="cityc resume" data-resume="1"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">Resume ${esc(sm.name)}</span><span class="ct">Saved game${sv.relaxed ? ', relaxed' : ''}: week ${Math.floor(sv.day / 7) + 1}, ${DAYN[sv.day % 7]}</span><span class="blurb">${sv.score} riders so far on ${sv.lines.length} line${sv.lines.length === 1 ? '' : 's'}.</span>
     <span class="rbtns"><button class="btn pri" data-act="resume">Resume</button><button class="btn" data-act="restart">Restart</button></span></span></div>` : '';
   const cities = CITY_ORDER.map(id => MAPS.find(m => m.id === id)).filter(Boolean).concat(MAPS.filter(m => !CITY_ORDER.includes(m.id)));
+  const soon = '<div class="cityc soon"><div class="soonart" aria-hidden="true"><svg viewBox="0 0 160 90"><path d="M14 68h44l28-28h60" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-dasharray="2 12"/><circle cx="14" cy="68" r="8" fill="none" stroke="currentColor" stroke-width="4"/><rect x="78" y="32" width="16" height="16" fill="none" stroke="currentColor" stroke-width="4"/><path d="M146 30l9 16h-18z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/></svg></div><span class="tx"><span class="nm">Coming soon</span><span class="blurb">More cities are on the way.</span></span></div>'.repeat(MAPS.some(m => m.custom) ? 0 : COMING_SOON);   // cities from the editor take its place
+  const head = EDITOR_CITIES === 'section' && cities.find(m => m.custom);
   g.innerHTML = resume + cities.map(m => {
     const R = m.rules || RULES[m.id] || RULES.london, b = bestOf(m.id), made = m.custom ? ' made' : '';
+    if (m === head) return '<div class="gridhead"><h2>Made by players</h2><p>Cities drawn in the city editor.</p></div>' + tile(m, R, b, made);
+    return tile(m, R, b, made);
+  }).join('') + soon;
+  function tile(m, R, b, made) {
     if (!isUnlocked(m.id)) {
       const u = UNLOCK[m.id], fb = bestOf(u.from);
       return `<div class="cityc locked${made}" data-locked="${m.id}"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">${LOCK}${esc(m.name)}</span><span class="ct">${esc(m.country)}</span><span class="blurb">${esc(R.blurb)}</span><span class="best">Score ${u.score} in ${esc(cityName(u.from))} to unlock${fb ? ` (your best there: ${fb.score})` : ''}.</span></span></div>`;
     }
     return `<button class="cityc${made}" data-id="${m.id}"><canvas aria-hidden="true"></canvas><span class="tx"><span class="nm">${esc(m.name)}</span><span class="ct">${esc(m.country)}</span><span class="blurb">${esc(R.blurb)}</span><span class="best">${b ? 'Best: ' + b.score + ' riders' : 'Not played yet'}</span></span></button>`;
-  }).join('') + '<div class="cityc soon"><div class="soonart" aria-hidden="true"><svg viewBox="0 0 160 90"><path d="M14 68h44l28-28h60" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-dasharray="2 12"/><circle cx="14" cy="68" r="8" fill="none" stroke="currentColor" stroke-width="4"/><rect x="78" y="32" width="16" height="16" fill="none" stroke="currentColor" stroke-width="4"/><path d="M146 30l9 16h-18z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/></svg></div><span class="tx"><span class="nm">Coming soon</span><span class="blurb">More cities are on the way.</span></span></div>'.repeat(MAPS.some(m => m.custom) ? 0 : COMING_SOON);   // cities from the editor take its place
+  }
   const rb = g.querySelector('[data-resume]');
   if (rb) {
     rb.querySelector('[data-act=resume]').onclick = resumeSave;

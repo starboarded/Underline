@@ -1,8 +1,8 @@
 # Changes
 
-- Total changes: 91
-- Features: 45
-- Fixes: 46
+- Total changes: 94
+- Features: 46
+- Fixes: 48
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
 
@@ -99,3 +99,6 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 89 | 2026-12-16 | Feature | A new city in the city editor opens with a choice of starting maps, each shown as a small preview: no water, a river, two rivers meeting, an estuary, a coastline, a bay, lakes and islands, or the water of any of the eight cities. |
 | 90 | 2026-12-16 | Feature | In the city editor's Stations step, a week that offers a new line says so when players who took every line before it already have 7, and which upgrade the game offers in its place. |
 | 91 | 2026-12-16 | Fix | In the city editor, a two-finger pinch that starts on an empty spot in the Stations step no longer leaves a station waiting to be added by the next tap. |
+| 92 | 2026-12-16 | Fix | A saved game of a published city whose water, stations, upgrades or starting setup have changed since is no longer offered to resume on the changed map. Renaming the city or changing its unlock keeps the saved game. |
+| 93 | 2026-12-16 | Feature | `EDITOR_CITIES` in `game.js` chooses where published cities sit in the menu: `'mixed'` right after the eight cities (the default), or `'section'` under a heading of their own, "Made by players". |
+| 94 | 2026-12-16 | Fix | The city editor explains how to change a published city (an admin sends it back to its editor), and a save that is refused says to check you're signed in and still an editor. |
