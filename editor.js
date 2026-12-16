@@ -752,6 +752,11 @@ function stationsHTML() {
   h += w < WEEKS ? `<button class="btn pri edwide" data-e="nextwk" style="margin-top:14px">Next: week ${w + 1}</button>` : nextBtn('details', 'Next: details');
   return h;
 }
+// The eight cities' own unlocks, as a yardstick for the suggestion.
+function unlockRef() {
+  const u = id => K.UNLOCK[id] && K.UNLOCK[id].from ? `${K.UNLOCK[id].score} riders in ${esc(K.cityName(K.UNLOCK[id].from))}` : '';
+  return u('seattle') && u('sydney') ? `For comparison, Seattle opens at ${u('seattle')}, and Sydney, the hardest, at ${u('sydney')}.` : '';
+}
 function detailsHTML() {
   const L = E.L, d = E.ro ? ' disabled' : '', cn = L.cross === 'bridge' ? 'Bridges' : 'Tunnels';
   const num = (k, label, a, b) => `<div class="edstep"><span>${label}</span><span></span><span class="num"><button data-num="${k}" data-d="-1" aria-label="Fewer ${label.toLowerCase()}"${d || (L.start[k] <= a ? ' disabled' : '')}>−</button><b>${L.start[k]}</b><button data-num="${k}" data-d="1" aria-label="More ${label.toLowerCase()}"${d || (L.start[k] >= b ? ' disabled' : '')}>+</button></span></div>`;
@@ -770,7 +775,7 @@ function detailsHTML() {
     <span class="edlab">Line colours</span>
     <div class="edpals" role="group" aria-label="Line colours">${K.CITY_ORDER.map(c => `<button data-pal="${c}" aria-pressed="${L.palette === c}" aria-label="Colours of ${esc(K.cityName(c))}"${d}><span>${esc(K.cityName(c))}</span>${K.PALETTES[c].slice(0, 7).map(x => `<i style="background:${x}"></i>`).join('')}</button>`).join('')}</div>
     <span class="edlab">Suggested unlock</span>
-    <p class="edsmall" style="margin:0">How players should open this city. An admin decides when publishing it.</p>
+    <p class="edsmall" style="margin:0">How players should open this city. An admin decides when publishing it. ${unlockRef()}</p>
     <div class="seg" role="group" aria-label="Suggested unlock" style="margin-top:8px"><button data-unl="open" aria-pressed="${!L.unlock}"${d}>Always open</button><button data-unl="score" aria-pressed="${!!L.unlock}"${d}>After a score</button></div>
     ${L.unlock ? `<div class="edunl"><input type="number" id="edUnlScore" min="1" max="5000" step="10" value="${L.unlock.score}" aria-label="Score"${d}><select id="edUnlFrom" aria-label="City">${K.CITY_ORDER.map(c => `<option value="${c}"${L.unlock.from === c ? ' selected' : ''}>riders in ${esc(K.cityName(c))}</option>`).join('')}</select></div>` : ''}
     <span class="edlab">Ready to submit?</span>

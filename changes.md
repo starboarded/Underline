@@ -1,7 +1,7 @@
 # Changes
 
-- Total changes: 94
-- Features: 46
+- Total changes: 95
+- Features: 47
 - Fixes: 48
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
@@ -102,3 +102,4 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 92 | 2026-12-16 | Fix | A saved game of a published city whose water, stations, upgrades or starting setup have changed since is no longer offered to resume on the changed map. Renaming the city or changing its unlock keeps the saved game. |
 | 93 | 2026-12-16 | Feature | `EDITOR_CITIES` in `game.js` chooses where published cities sit in the menu: `'mixed'` right after the eight cities (the default), or `'section'` under a heading of their own, "Made by players". |
 | 94 | 2026-12-16 | Fix | The city editor explains how to change a published city (an admin sends it back to its editor), and a save that is refused says to check you're signed in and still an editor. |
+| 95 | 2026-12-16 | Feature | The city editor's suggested unlock shows the eight cities' own unlock scores for comparison (Seattle's and Sydney's), taken from the game's unlock table. |
