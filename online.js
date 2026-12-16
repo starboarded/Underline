@@ -12,9 +12,9 @@ const SUPABASE_URL = 'https://mrhjdtatrftvoffhyzbf.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_WiXvCfrgLOgqrFFOVnwvgQ_9fs-jxpM';
 const GAME = 'underline';
 const LIB = 'vendor/supabase.js';     // supabase-js 2.120.0, MIT
-// Where editors find the city editor: 'bar', a button fixed at the bottom of the main menu, or 'tile', a card
-// after the cities in the menu's grid.
-const ENTRY = 'bar';
+// Where editors find the city editor: 'tile', a card after the cities in the menu's grid, or 'bar', a button fixed
+// at the bottom of the main menu.
+const ENTRY = 'tile';
 
 if (!SUPABASE_URL || !SUPABASE_KEY || !/^https?:$/.test(location.protocol)) return;
 
@@ -468,7 +468,7 @@ async function loadLevels() {
   useLevels(list);
 }
 
-// The way in, for editors: a button at the bottom of the main menu, or a card after the cities (see ENTRY).
+// The way in, for editors: a card after the cities, or a button at the bottom of the main menu (see ENTRY).
 let entry = null;
 const PENCIL = '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 15l1-4 8.5-8.5a2.1 2.1 0 0 1 3 3L7 14z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M11 4l3 3" stroke="currentColor" stroke-width="1.9"/></svg>';
 function entryUI() {
@@ -611,7 +611,7 @@ async function adminEditors() {
   if (seq !== boardSeq || dialog !== 'admin' || !box) return;
   if (error) { box.innerHTML = `<p class="olmsg">Couldn't load the editors${/PGRST205|42P01/.test(error.code || '') ? ': run supabase/schema.sql again to add them to the database' : ''}. <button class="linkbtn" data-ol="tab" data-tab="editors">Try again</button></p>`; return; }
   const count = id => (lv.data || []).filter(l => l.owner_id === id).length;
-  box.innerHTML = `<p class="olsub" style="margin-top:0">Editors get a City editor button in the main menu, where they draw cities and submit them for review. Admins can always use it.</p>
+  box.innerHTML = `<p class="olsub" style="margin-top:0">Editors get a City editor card in the main menu, where they draw cities and submit them for review. Admins can always use it.</p>
     <form id="olEdAdd" class="olset" novalidate><label for="olEdName">Add an editor by username</label><div class="olrow"><input id="olEdName" maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="olEdErr"><button class="btn" type="submit">Add</button></div><p class="olerr" id="olEdErr" role="status"></p></form>
     ${data.length ? `<div class="oltable" style="margin-top:12px"><table class="lb"><thead><tr><th scope="col">Editor</th><th scope="col">Added</th><th scope="col" class="r">Cities</th><th scope="col"><span class="sr" style="position:absolute;left:-9999px">Remove</span></th></tr></thead><tbody>
       ${data.map(e => `<tr><td>${esc(e.player ? e.player.username : '?')}</td><td class="ago" title="${esc(fullDate(e.added_at))}">${esc(ago(e.added_at))}</td><td class="r n">${count(e.player_id)}</td><td class="r"><button class="linkbtn" data-ol="edremove" data-id="${e.player_id}" data-name="${esc(e.player ? e.player.username : '')}">Remove</button></td></tr>`).join('')}

@@ -63,7 +63,7 @@ const UNLOCK = {
   sydney:   { from: 'hongkong', score: 450 },
 };
 const COMING_SOON = 1;   // placeholder tiles for cities still to come
-const EDITOR_CITIES = 'mixed';   // published cities from the city editor: 'mixed' after the eight cities, or 'section' under a heading of their own
+const EDITOR_CITIES = 'section';   // published cities from the city editor: 'section' under a heading of their own, or 'mixed' straight after the eight cities
 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;

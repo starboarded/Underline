@@ -1,7 +1,7 @@
 # Changes
 
-- Total changes: 101
-- Features: 47
+- Total changes: 103
+- Features: 49
 - Fixes: 54
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
@@ -109,3 +109,5 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 99 | 2026-12-16 | Fix | Bests on cities from the city editor upload one at a time, so a city unpublished since can't stop other bests (on the eight cities, say) from reaching the leaderboards. |
 | 100 | 2026-12-16 | Fix | The database's check against made-up scores allows three times as many riders on cities from the city editor, which can start with more trains and have up to 90 stations, so real scores there aren't turned away. |
 | 101 | 2026-12-16 | Fix | A city that is unpublished or sent back gives up its place in the menu order and goes last when published again, so two published cities never share a place. |
+| 102 | 2026-12-16 | Feature | Editors and admins find the city editor as a City editor card after the cities in the main menu, in place of a button fixed at the bottom of the screen. |
+| 103 | 2026-12-16 | Feature | Published cities from the city editor sit under a heading of their own, "Made by players", after the eight cities in the main menu. |
