@@ -2526,9 +2526,12 @@ function buildMenu() {
 // left out when the page comes back from signing in, when a game was carried over, and in the editor's hidden copy.
 // WELCOME_LOGO picks the animation, simplest first: 'mark' (the logo's line draws itself and a train runs round it),
 // 'underline' (a line draws itself under the name and a train stops along it), 'bundle' (three lines sweep in, run
-// side by side under the name and fan out again, trains running through) or 'city' (a network grows over a river
-// and a bay around the name, line by line). ?logo=<name> in the address shows another one.
-const WELCOME_LOGOS = ['mark', 'underline', 'bundle', 'city'];
+// side by side under the name and fan out again, trains running through), the Seattle ones 'sea1' (that bundle laid
+// over Seattle's water: in from Magnolia, over Elliott Bay and Lake Washington, then splitting for Bellevue, the east
+// and Mercer Island), 'sea2' (with a line from West Seattle over the Duwamish to Mercer Island) and 'sea3' (with lines
+// from Ballard and over the 520 bridge, drawn one after another), or 'city' (a network grows over a river and a bay
+// around the name, line by line). ?logo=<name> in the address shows another one.
+const WELCOME_LOGOS = ['mark', 'underline', 'bundle', 'sea1', 'sea2', 'sea3', 'city'];
 const WELCOME_LOGO = 'city';
 const WEL = { on: false, t0: 0, kind: WELCOME_LOGO, scene: null, key: '', raf: 0, still: false };
 const welcomeOn = () => store.get('welcome') !== false;
@@ -2555,7 +2558,7 @@ function welMode() {
   const back = !!ULX().signedIn?.() && playedBefore();
   $('#wTut').hidden = back; $('#wGo').hidden = !back;
   $('#wSkip').style.visibility = back ? 'hidden' : '';   // keeps its room, so nothing on the screen moves
-  $('#wNote').style.visibility = back || store.get('tutDone') ? '' : 'hidden';
+  $('#wNote').style.visibility = !back && store.get('tutDone') ? '' : 'hidden';   // not on the Continue screen
   $('#welcome').dataset.back = back ? '1' : '';
 }
 function hideWelcome() {
@@ -2704,6 +2707,166 @@ const wEase = (t, a, b) => smooth(clamp((t - a) / (b - a), 0, 1));
 // When a line drawn with wEase from a to b reaches fraction f of its length.
 function wReach(f, a, b) { let lo = 0, hi = 1; for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (smooth(m) < f) lo = m; else hi = m; } return a + (b - a) * lo; }
 
+// Seattle's water, for the Seattle welcome animations: the game's own Seattle map, in its map units.
+let W_SEA = null;
+function wSeaMap() {
+  if (W_SEA) return W_SEA;
+  const m = MAPS.find(q => q.id === 'seattle'); if (!m) return null;
+  prepMap(m);
+  const polys = m.water.map(r => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < r.length; i += 2) { x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]); y0 = Math.min(y0, r[i + 1]); y1 = Math.max(y1, r[i + 1]); }
+    return { r, x0, y0, x1, y1 };
+  });
+  // inside an odd number of rings (islands are rings inside the water); a ring wholly to one side can't change that
+  const wet = (x, y) => {
+    let c = false;
+    for (const P of polys) {
+      if (y < P.y0 || y > P.y1 || x < P.x0 || x > P.x1) continue;
+      const r = P.r, n = r.length;
+      for (let i = 0, j = n - 2; i < n; j = i, i += 2) { const yi = r[i + 1], yj = r[j + 1]; if ((yi > y) !== (yj > y) && x < (r[j] - r[i]) * (y - yi) / (yj - yi) + r[i]) c = !c; }
+    }
+    return c;
+  };
+  return W_SEA = { p2d: m.p2d, wet };
+}
+// A polyline moved sideways by off (to the left of the way it runs; y down, so up when it runs east), corners mitred.
+function wOffset(pts, off) {
+  const nrm = (p, q) => { const dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy) || 1; return [dy / l, -dx / l]; };
+  return pts.map((b, i) => {
+    const a = pts[i - 1], c = pts[i + 1], n1 = a ? nrm(a, b) : nrm(b, c), n2 = c ? nrm(b, c) : n1;
+    const mx = n1[0] + n2[0], my = n1[1] + n2[1], d = (mx * n1[0] + my * n1[1]) || 1;
+    return [b[0] + mx * off / d, b[1] + my * off / d];
+  });
+}
+// The part of a polyline inside the rectangle (x0, y0)-(x1, y1), for one that goes in and out once; null if it misses.
+function wTrim(pts, x0, y0, x1, y1) {
+  const inside = p => p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1;
+  const cut = (p, q) => {                              // where p (inside) to q leaves the rectangle
+    let t = 1;
+    for (const [d, lo, hi, a] of [[q[0] - p[0], x0, x1, p[0]], [q[1] - p[1], y0, y1, p[1]]]) {
+      if (d > 0) t = Math.min(t, (hi - a) / d); else if (d < 0) t = Math.min(t, (lo - a) / d);
+    }
+    return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+  };
+  // a path can cross the rectangle between two points outside it: sample each segment to find the first and last inside
+  const fine = [];
+  for (let i = 0; i < pts.length - 1; i++) { const [a, b] = [pts[i], pts[i + 1]], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 6)); for (let j = 0; j < n; j++) fine.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n, i]); }
+  fine.push([...pts.at(-1), pts.length - 1]);
+  const f = fine.findIndex(inside), l = fine.findLastIndex(inside);
+  if (f < 0) return null;
+  const A = f > 0 ? cut(fine[f], fine[f - 1]) : pts[0], Z = l < fine.length - 1 ? cut(fine[l], fine[l + 1]) : pts.at(-1);
+  return [A, ...pts.slice(fine[f][2] + 1, fine[l][2] + 1).filter((p, i, arr) => true), Z].filter((p, i, arr) => !i || Math.hypot(p[0] - arr[i - 1][0], p[1] - arr[i - 1][1]) > .01);
+}
+// The Seattle animations. Central Seattle, between Elliott Bay and Lake Washington, is set under the name (the name
+// spans about 420 map units, from the bay to the lake) and the routes are drawn in map units around it: a bundle of
+// three lines under the name that comes in from Magnolia and the bay and parts again over the lake, dotted wherever
+// it bridges water; busier levels add lines and stops toward the city animation. lvl: 1 (the bundle), 2, 3.
+function wSea(w, h, B, lvl) {
+  const SEA = wSeaMap(); if (!SEA) return SCENE.bundle(w, h, B);
+  const T = B.title, k = clamp(Math.min(w, h * 1.3) / 900, .72, 1.15), gap = GAP * k;
+  const s = Math.max(T.w / 420, w / 2300, h / 1400), X0 = -15, YB = -5, yb = T.b + 10 * k + gap;
+  const ox = T.cx - X0 * s, oy = yb - YB * s, M = ([a, b]) => [ox + a * s, oy + b * s];
+  const g = gap / s, xa = X0 - (T.w / 2 + 8 * k) / s, xb = X0 + (T.w / 2 + 8 * k) / s;
+  const wet = (px, py) => SEA.wet((px - ox) / s, (py - oy) / s);
+  // the free bands above and below the words, and the room beside them, in map units
+  const wy = py => YB + (py - yb) / s, wx = px => X0 + (px - T.cx) / s;
+  // (a band too thin for a line and its stops gets none)
+  const lay = { g, xa, xb, YB, top: B.kick.y > 70 * k ? wy(B.kick.y / 2 - 6) : null, bot: h - B.box.b > 70 * k ? wy((B.box.b + h) / 2 + 6) : null };
+  const defs = wSeaRoutes(lvl, lay), m = 40;
+  const lines = defs.lines.map(L => {
+    const pts = wTrim(wOffset(L.route, L.lane * g).map(M), -m, -m, w + m, h + m);
+    if (!pts) return null;
+    const P = wPath(pts, 16 * k);
+    return { ...L, P, wet: wWet(P, wet), st: [] };
+  });
+  // a stop on dry land: where it was asked for or the nearest dry spot along its line, with room either side
+  const dryAt = (L, px, py) => {
+    const d0 = wNear(L.P, px, py).d, ok = d => [0, -14, 14].every(e => !wet(wAt(L.P, d + e * k).x, wAt(L.P, d + e * k).y));
+    for (let e = 0; e < 140 * k; e += 4) for (const d of [d0 + e, d0 - e]) if (d > 20 && d < L.P.len - 20 && ok(d)) return d;
+    return null;
+  };
+  const stations = [];
+  defs.stations.forEach(([want, a, b, sh, ix], i) => {
+    const on = want.filter(li => lines[li]), L0 = lines[on[0]], [px, py] = M([a, b]);   // the first line listed places it
+    if (!L0 || px < 16 || px > w - 16 || py < 16 || py > h - 16) return;
+    const d = dryAt(L0, px, py); if (d === null) return;
+    const q = wAt(L0.P, d), S = { x: q.x, y: q.y, sh, ix: !!ix, seed: i, pop: Infinity, on: [] };
+    if (on.some(li => wNear(lines[li].P, S.x, S.y).off > gap * 1.6)) return;   // moved off a line it was to share
+    S.ix = on.length > 1 && S.ix;
+    for (const li of on) { const L = lines[li], d = wNear(L.P, S.x, S.y).d; L.st.push({ S, d }); }
+    stations.push(S);
+  });
+  for (const [i, L] of lines.entries()) {
+    if (!L) continue;
+    L.st.sort((p, q) => p.d - q.d);
+    L.st.forEach((q, j) => { q.S.pop = Math.min(q.S.pop, wReach(q.d / L.P.len, L.t0, L.t0 + L.dur) - .05); q.S.on.push({ L: i, j: j + 1 }); });
+    L.tt = wTimetable([0, ...L.st.map(q => q.d), L.P.len], 100 * k, .65, 1.3);
+  }
+  const halo = { x: B.box.cx, y: (B.title.y + B.title.b) / 2, rx: T.w / 2 + 70 * k, ry: (B.title.b - B.kick.y) / 2 + 40 * k };
+  const trainsOf = (L, t) => [0, 1].map(m => t - L.t0 - L.dur - m * L.tt.T / 2).filter(tl => tl >= 0);
+  return (x, t) => {
+    x.globalAlpha = wEase(t, 0, .6);
+    x.save(); x.transform(s, 0, 0, s, ox, oy);
+    x.fillStyle = WATER; x.fill(SEA.p2d, 'evenodd');
+    x.clip(SEA.p2d, 'evenodd'); x.lineJoin = 'round';
+    x.strokeStyle = 'rgba(255,255,255,.3)'; x.lineWidth = 12; x.stroke(SEA.p2d);
+    x.strokeStyle = SHORE; x.lineWidth = 1.5; x.stroke(SEA.p2d);
+    x.restore();
+    // a soft clearing of paper over the water behind the words (the lines stay on top of it)
+    x.save(); x.translate(halo.x, halo.y); x.scale(halo.rx / halo.ry, 1);
+    const gr = x.createRadialGradient(0, 0, 0, 0, 0, halo.ry);
+    gr.addColorStop(0, 'rgba(236,238,231,.9)'); gr.addColorStop(.6, 'rgba(236,238,231,.8)'); gr.addColorStop(1, 'rgba(236,238,231,0)');
+    x.fillStyle = gr; x.beginPath(); x.arc(0, 0, halo.ry, 0, 7); x.fill(); x.restore();
+    x.globalAlpha = 1;
+    for (const L of lines) if (L) wLine(x, L.P, 0, L.P.len * wEase(t, L.t0, L.t0 + L.dur), L.col, LW * k, L.wet);
+    lines.forEach((L, i) => L && trainsOf(L, t).forEach((tl, m) => { const q = wWhere(L.tt, tl); wTrain(x, L.P, q.d, q.dir, L.col, k, (i + m) % 2, 2 + (q.leg + i + m) % 5); }));
+    for (const S of stations) {
+      wStation(x, S, k, clamp((t - S.pop) / .7, 0, 1));
+      let since = Infinity, live = false;
+      for (const o of S.on) for (const tl of trainsOf(lines[o.L], t)) { live = true; since = Math.min(since, wSince(lines[o.L].tt, o.j, tl), tl); }
+      if (live) wRiders(x, S, Math.min(4, Math.floor(since / 1.4)), k, 1);
+    }
+  };
+}
+// The routes, in Seattle's map units (x east, y south; the name's middle at x -15, the bundle's middle lane at YB):
+// each line's route and its lane in the bundle (+1 the top), and the stops: [lines, x, y, shape, interchange].
+function wSeaRoutes(lvl, { g, xa, xb, YB, top, bot }) {
+  const nw = -190, dA = YB - nw, cA = xa - dA;         // the trunk from Magnolia, and where it turns down to the bundle
+  const city = lvl >= 3, at = (i, t0, dur) => city ? { t0: .55 + i * .42, dur: 1.5 } : { t0, dur };
+  const mi = 165 - YB, mX = xb + 12 + mi;               // the bottom lane leaves over the lake for Mercer Island (I-90)
+  const lines = [
+    { col: '#386BA9', lane: 1, route: [[-900, nw], [cA, nw], [xa, YB], [400, YB], [510, YB - 110], [900, YB - 110]], ...at(0, .25, 1.7) },
+    { col: '#E5412D', lane: 0, route: [[-900, nw], [cA, nw], [xa, YB], [900, YB]], ...at(1, .55, 1.7) },
+    { col: '#D79B42', lane: -1, route: [[-900, nw], [cA, nw], [xa, YB], [xb + 12, YB], [mX, YB + mi], [900, YB + mi]], ...at(2, .85, 1.7) },
+  ];
+  const stations = [
+    [[1, 0, 2], -455, nw, 'circle', 1], [[1, 0, 2], cA + 40, nw + 40, 'triangle', 1],
+    [[1], 470, YB, 'square'], [[0], 455, YB - 55, 'triangle'], [[2], mX + 40, YB + mi, 'circle'],
+  ];
+  // under the buttons: West Seattle over the Duwamish, SODO and Beacon Hill, then up onto the I-90 bridge beside the
+  // bottom lane's line, the two sharing Mercer Island's stop and running on east together
+  if (lvl >= 2 && bot !== null) {
+    const iy = YB + mi + 2 * g, bx = Math.min(40, mX - 60 - (bot - iy));
+    lines.push({ col: '#6B367E', lane: 0, route: [[-900, bot], [bx, bot], [bx + bot - iy, iy], [900, iy]], ...at(3, 1.6, 1.6) });
+    stations[4] = [[2, 3], mX + 40, YB + mi, 'circle', 1];
+    stations.push([[3], -400, bot, 'triangle'], [[3], -60, bot, 'square']);
+  }
+  // above the words: Ballard, Fremont and the University, then down to the 520 bridge to the Eastside; and a line down
+  // from Ballard over the canal to the trunk
+  if (city) {
+    const lx = cA + 70, ly = nw + 70;
+    lines.push({ col: '#17337E', lane: 0, route: [[lx, -900], [lx, ly]], ...at(4) });
+    stations[1] = [[1, 0, 2, lines.length - 1], lx, ly, 'triangle', 1];
+    if (top !== null) {
+      const dn = clamp(-205 - top, 0, 60), gx = 190, n = lines.length;
+      lines.push({ col: '#1D7C41', lane: 0, route: [[-900, top], [gx, top], [gx + dn, top + dn], [900, top + dn]], ...at(5) });
+      stations.push([[n], -130, top, 'circle'], [[n], 120, top, 'triangle'], [[n], 470, top + dn, 'square'], [[n, n - 1], lx, top, 'square', 1]);
+    }
+  }
+  return { lines, stations };
+}
+
 const SCENE = {
   // The logo itself: its circle stop appears, the line draws down and round the U, the square stop appears, and a
   // train runs between the two.
@@ -2775,6 +2938,9 @@ const SCENE = {
   // A small city around the name: a river and a bay fade in, then four lines draw one after another, stops appearing as
   // each reaches them (interchanges where two meet), dotted where they tunnel under the water; trains run the length of
   // every line, and riders gather at the stops between trains. Laid out on a landscape plan, turned for a tall screen.
+  sea1(w, h, B) { return wSea(w, h, B, 1); },
+  sea2(w, h, B) { return wSea(w, h, B, 2); },
+  sea3(w, h, B) { return wSea(w, h, B, 3); },
   city(w, h, B) {
     const tall = h > w * 1.1, s = tall ? Math.min(w / 760, h / 1300) : Math.max(w / 1400, h / 875), k = clamp(s * .95, .72, 1.25);
     const cx = w / 2, cy = h / 2, M = ([a, b]) => tall ? [cx + b * s, cy + a * s] : [cx + a * s, cy + b * s];
