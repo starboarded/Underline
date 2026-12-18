@@ -1,8 +1,8 @@
 # Changes
 
-- Total changes: 107
-- Features: 52
-- Fixes: 55
+- Total changes: 114
+- Features: 58
+- Fixes: 56
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
 
@@ -115,3 +115,10 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 105 | 2026-12-16 | Feature | The city editor play-tests a city with the tuning bot (12 seeded games in a hidden copy of the game that keeps nothing) and shows a difficulty score from 1 to 10 in a Difficulty tab next to the checks, with the nearest of the eight cities and how many test games were still going each week. |
 | 106 | 2026-12-16 | Feature | The checks warn when a city looks very hard, or when a week loses many test games, and say why where they can. Admins see each city's saved score on its card, and Details play-tests it again when they look through it. |
 | 107 | 2026-12-16 | Fix | `tools/difficulty.js` works again: its bot still asked the game whether a line could cross the water in the way it did before the line rewrite. |
+| 108 | 2026-12-18 | Feature | The site opens on a welcome screen, signed in or not: an animated logo of lines and trains saying Welcome to Underline, a Start the tutorial button and a quieter Skip to the main menu. Escape skips it, and it is left out on the way back from signing in. |
+| 109 | 2026-12-18 | Feature | Four welcome animations of growing complexity, picked with `WELCOME_LOGO` in `game.js` or `?logo=` in the address: the logo's line drawing itself with a train (mark), a line under the name with stops and a train (underline), three lines sweeping in side by side under the name (bundle), and a whole network growing round the name over a river and a bay (city, the default). Reduced motion shows the finished picture. |
+| 110 | 2026-12-18 | Feature | Settings can turn the welcome screen off, and has a Play the tutorial button. The controls in Settings are folded away. |
+| 111 | 2026-12-18 | Feature | A tutorial: 13 short steps on a small made-up city with a river, each showing its move on the map with an animated hand and going on once it is made (or skipped): stations and riders, drawing, trains, extending, adding a stop between two, a second line, tunnels, pause and speed, overcrowding and a spare train, the weekly upgrade and placing it, a few more moves, then into London or the saved game. Nothing in it is saved, ranked, unlocked or counted in the lifetime stats, and no station can overflow. |
+| 112 | 2026-12-18 | Feature | The tutorial can be played again any time: from the welcome screen, a Tutorial button next to Settings at the top of the main menu, and Settings. Its pause menu restarts or exits it. |
+| 113 | 2026-12-18 | Feature | Fewer hints, now that the tutorial teaches the game: the pause card is just its buttons (no score line or controls list), the weekly card drops the upgrade descriptions, the results card drops the paragraph under its buttons, the menu drops its tagline and the line under Made by players, and the game no longer shows "Drag from one station to another" at the start. The in-game messages (no lines, crossings or room left, and the rest) stay. |
+| 114 | 2026-12-18 | Fix | A test game from the city editor no longer stops to ask which saved game to keep when another tab saves: it never saves, so there is nothing to choose between. |
