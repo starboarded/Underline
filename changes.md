@@ -1,7 +1,7 @@
 # Changes
 
-- Total changes: 119
-- Features: 61
+- Total changes: 121
+- Features: 63
 - Fixes: 58
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
@@ -127,3 +127,5 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 117 | 2026-12-18 | Feature | The pause menu has a Leaderboard button (online, not in the tutorial or a test game) that opens the city's board over the paused game and closes back to the pause menu. The pause card widens to keep its four buttons on one row. |
 | 118 | 2026-12-18 | Fix | The Continue screen (signed in, played before) no longer shows the line saying the welcome screen can be turned off in Settings. It still shows on the tutorial screen for players who have finished the tutorial. |
 | 119 | 2026-12-18 | Feature | Three new welcome animations on Seattle's real water, between `bundle` and `city`. `sea1`: the bundle's three lines come in off Magnolia, bridge the corner of Elliott Bay into the lanes under the name, then cross Lake Washington and split for Bellevue, the east and Mercer Island. `sea2` adds a line from West Seattle over the Duwamish and onto I-90 beside the Mercer Island line. `sea3` adds lines from Ballard and over the 520 bridge, drawn one after another like `city`. Dotted stretches are bridges, stops land only on dry ground, and a line is left out where the screen has no room for it. Try them with `?logo=sea1`, `sea2` or `sea3`; `city` stays the default. |
+| 120 | 2026-12-18 | Feature | The weekly upgrade card shows a line under Carriage ("Six more seats on any train.") and Interchange ("Holds 18 riders, who board and change lines faster.") again. New line and the crossings stay as just their names. |
+| 121 | 2026-12-18 | Feature | Four more Seattle welcome animations, `sea4` to `sea7`: Seattle City with an I-5 line and an I-90 line, and without the line that crossed Lake Washington to Mercer Island. I-5 can't run straight down through the name, which spans the city from the bay to the lake, so it rides the bundle under the name through downtown and drops south at Beacon Hill, beside the buttons. `sea4` brings it from the University District over the Ship Canal Bridge and round the top of Lake Union, `sea5` from Fremont down the west side of Lake Union, and `sea6` from Ballard down the trunk's outer lane. `sea7` is `sea4` with the Ballard line kept. I-90 runs from West Seattle over the Duwamish, meets I-5 at Mount Baker and crosses to Mercer Island; 520 runs along the top. On a phone, where the button fills the width, I-5 ends downtown. |

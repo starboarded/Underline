@@ -1672,6 +1672,8 @@ function weekEnd() {
   hudDirty = true; showWeek(); sfx('week');
 }
 const LABEL = { line: 'New line', carriage: 'Carriage', interchange: 'Interchange', cross: '' };
+// a line under the upgrades that need one (a new line and more crossings say what they are)
+const DESC = { line: '', carriage: 'Six more seats on any train.', interchange: 'Holds 18 riders, who board and change lines faster.', cross: '' };
 function choiceIcon(c) {
   if (c === 'line') return `<svg viewBox="0 0 56 40"><path d="M6 30h18l12-12h14" fill="none" stroke="${COLORS[Math.min(G.linesOwned, MAX_LINES - 1)]}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   if (c === 'carriage') return `<svg viewBox="0 0 56 40"><rect x="4" y="13" width="22" height="14" rx="3" fill="${INK}"/><rect x="30" y="13" width="22" height="14" rx="3" fill="none" stroke="${INK}" stroke-width="2.5" stroke-dasharray="4 3"/></svg>`;
@@ -1687,7 +1689,7 @@ function showWeek() {
   const n = G.modal.week, cr = G.m.cross;
   LABEL.cross = `2 ${cr}s`;
   openVeil(`<h2>Week ${n} done</h2><p>+1 train. Pick an upgrade:</p>
-    <div class="choices">${G.modal.choices.map(c => `<button class="choice" data-c="${c}">${choiceIcon(c)}<b>${LABEL[c]}</b></button>`).join('')}</div>`);
+    <div class="choices">${G.modal.choices.map(c => `<button class="choice" data-c="${c}">${choiceIcon(c)}<b>${LABEL[c]}</b>${DESC[c] ? `<span>${DESC[c]}</span>` : ''}</button>`).join('')}</div>`);
   document.querySelectorAll('.choice').forEach(b => b.addEventListener('click', () => {
     const c = b.dataset.c;
     if (c === 'line') G.linesOwned = Math.min(MAX_LINES, G.linesOwned + 1);
@@ -2529,9 +2531,10 @@ function buildMenu() {
 // side by side under the name and fan out again, trains running through), the Seattle ones 'sea1' (that bundle laid
 // over Seattle's water: in from Magnolia, over Elliott Bay and Lake Washington, then splitting for Bellevue, the east
 // and Mercer Island), 'sea2' (with a line from West Seattle over the Duwamish to Mercer Island) and 'sea3' (with lines
-// from Ballard and over the 520 bridge, drawn one after another), or 'city' (a network grows over a river and a bay
-// around the name, line by line). ?logo=<name> in the address shows another one.
-const WELCOME_LOGOS = ['mark', 'underline', 'bundle', 'sea1', 'sea2', 'sea3', 'city'];
+// from Ballard and over the 520 bridge, drawn one after another), 'sea4' to 'sea7' (Seattle networks with I-5 and
+// I-90 lines, drawn one after another; see wSeaCity), or 'city' (a network grows over a river and a bay around the
+// name, line by line). ?logo=<name> in the address shows another one.
+const WELCOME_LOGOS = ['mark', 'underline', 'bundle', 'sea1', 'sea2', 'sea3', 'sea4', 'sea5', 'sea6', 'sea7', 'city'];
 const WELCOME_LOGO = 'city';
 const WEL = { on: false, t0: 0, kind: WELCOME_LOGO, scene: null, key: '', raf: 0, still: false };
 const welcomeOn = () => store.get('welcome') !== false;
@@ -2772,7 +2775,8 @@ function wSea(w, h, B, lvl) {
   // the free bands above and below the words, and the room beside them, in map units
   const wy = py => YB + (py - yb) / s, wx = px => X0 + (px - T.cx) / s;
   // (a band too thin for a line and its stops gets none)
-  const lay = { g, xa, xb, YB, top: B.kick.y > 70 * k ? wy(B.kick.y / 2 - 6) : null, bot: h - B.box.b > 70 * k ? wy((B.box.b + h) / 2 + 6) : null };
+  const lay = { g, xa, xb, YB, top: B.kick.y > 70 * k ? wy(B.kick.y / 2 - 6) : null, bot: h - B.box.b > 70 * k ? wy((B.box.b + h) / 2 + 6) : null,
+    tt: wy(T.y), kt: wy(B.kick.y), br: wx(B.btns.r), bb: wy(B.btns.b), vb: wy(h) };   // the name's top, the kicker's, the buttons' right and foot, the screen's foot
   const defs = wSeaRoutes(lvl, lay), m = 40;
   const lines = defs.lines.map(L => {
     const pts = wTrim(wOffset(L.route, L.lane * g).map(M), -m, -m, w + m, h + m);
@@ -2831,7 +2835,9 @@ function wSea(w, h, B, lvl) {
 }
 // The routes, in Seattle's map units (x east, y south; the name's middle at x -15, the bundle's middle lane at YB):
 // each line's route and its lane in the bundle (+1 the top), and the stops: [lines, x, y, shape, interchange].
-function wSeaRoutes(lvl, { g, xa, xb, YB, top, bot }) {
+function wSeaRoutes(lvl, lay) {
+  if (lvl >= 4) return wSeaCity(lvl, lay);
+  const { g, xa, xb, YB, top, bot } = lay;
   const nw = -190, dA = YB - nw, cA = xa - dA;         // the trunk from Magnolia, and where it turns down to the bundle
   const city = lvl >= 3, at = (i, t0, dur) => city ? { t0: .55 + i * .42, dur: 1.5 } : { t0, dur };
   const mi = 165 - YB, mX = xb + 12 + mi;               // the bottom lane leaves over the lake for Mercer Island (I-90)
@@ -2863,6 +2869,54 @@ function wSeaRoutes(lvl, { g, xa, xb, YB, top, bot }) {
       lines.push({ col: '#1D7C41', lane: 0, route: [[-900, top], [gx, top], [gx + dn, top + dn], [900, top + dn]], ...at(5) });
       stations.push([[n], -130, top, 'circle'], [[n], 120, top, 'triangle'], [[n], 470, top + dn, 'square'], [[n, n - 1], lx, top, 'square', 1]);
     }
+  }
+  return { lines, stations };
+}
+// The Seattle city versions (lvl 4 to 7), drawn line after line: the trunk's blue and red from Magnolia, I-5 north to
+// south, I-90 from West Seattle over the lake to Mercer Island, and 520 along the top. I-5 can't go straight down
+// through the name, which spans the city from the bay to the lake, so it rides the bundle under the name through
+// downtown and leaves it for the south beside the buttons. Where it comes from differs: 4 from the University District
+// over the Ship Canal Bridge, round Lake Union's south end and the U; 5 from Fremont, down the west side of Lake Union
+// and round the U; 6 from Ballard, joining the trunk's outer lane down from Interbay; 7 is 4 with a line down from
+// Ballard to the trunk as well.
+function wSeaCity(v, { g, xa, xb, YB, top, bot, tt, kt, br, bb, vb }) {
+  const nw = -190, cA = xa - (YB - nw), lx = cA + 70, ly = nw + 70, at = i => ({ t0: .55 + i * .42, dur: 1.5 });
+  const spine = v === 6, up = spine ? 0 : 1;            // I-5 is the bundle's bottom lane from Ballard, else its top lane
+  const hook = v === 4 || v === 7, ballard = v === 7;   // 7: 4 with the line down from Ballard to the trunk as well
+  const xd = br + 28, south = xd < 150;                 // where I-5 leaves for the south: east of the buttons, if that's land
+  const y5 = spine ? YB : YB - g, xv = xa - .3 * g, yv = tt - 6;   // I-5 under the name, and round the U's top corner
+  const end5 = south ? [[xd, y5], [xd, 900]] : [[Math.min(110, xb - 70), y5]];
+  const lines = [
+    { col: '#386BA9', lane: 1 - up, route: [[-900, nw], [cA, nw], [xa, YB], [400, YB], [510, YB - 110], [900, YB - 110]], ...at(0) },
+    { col: '#E5412D', lane: -up, route: [[-900, nw], [cA, nw], [xa, YB], [900, YB]], ...at(1) },
+  ];
+  const yh = kt - 18, x2 = xv + (yv - yh), xn = -150;
+  const route5 = hook ? [[0, -900], [0, yh], [x2, yh], [xv, yv], [xv, y5], ...end5]
+    : v === 5 ? [[xn, -900], [xn, yv - (xn - xv)], [xv, yv], [xv, y5], ...end5]
+    : [[lx, -900], [lx, ly], [xa, YB], ...end5];
+  lines.push({ col: '#0F8C8C', lane: spine ? -1 : 0, route: route5, ...at(2) });
+  const stations = [
+    [[0, 1], -455, nw, 'circle', 1], spine ? [[1, 0, 2], lx, ly, 'triangle', 1] : [[0, 1], cA + 40, nw + 40, 'triangle', 1],
+    [[1], 470, YB, 'square'], [[0], 455, YB - 55, 'triangle'],
+    // where I-5 leaves the bundle (from the top lane it crosses the other two here); each placed by the middle lane
+    [spine ? [1, 0, 2] : [0, 1, 2], south ? xd - (spine ? 40 : 0) : end5[0][0], YB, 'square', 1],
+  ];
+  if (hook) stations.push([[2], -130, yh, 'triangle']);
+  if (ballard) { lines.push({ col: '#17337E', lane: 0, route: [[lx, -900], [lx, ly]], ...at(2.5) }); stations[1] = [[0, 1, 3], lx, ly, 'triangle', 1]; }
+  // I-90: West Seattle over the Duwamish to SODO, up to the bridge (meeting I-5) and over the lake to Mercer Island
+  const iy = Math.max(190, bb + 30);
+  if (south) stations.push([[2], xd, (Math.max(iy, bb) + vb) / 2, 'triangle']);
+  if (bot !== null) {
+    const xe = south ? Math.min(40, xd - 40) : 40, n = lines.length;
+    lines.push({ col: '#6B367E', lane: 0, route: [[-900, bot], [xe - (bot - iy), bot], [xe, iy], [900, iy]], ...at(3) });
+    stations.push([[n], -400, bot, 'triangle'], [[n], -90, bot, 'square'], [[n], 420, iy, 'circle']);
+    if (south) stations.push([[n, 2], xd, iy, 'circle', 1]);
+  }
+  // 520: Ballard, Fremont and the University, then down to the bridge to the Eastside
+  if (top !== null) {
+    const dn = clamp(-205 - top, 0, 60), n = lines.length, x5 = hook ? 0 : v === 5 ? xn : lx;
+    lines.push({ col: '#1D7C41', lane: 0, route: [[-900, top], [190, top], [190 + dn, top + dn], [900, top + dn]], ...at(4) });
+    stations.push([[n, 2], x5, top, 'circle', 1], ballard ? [[n, 3], lx, top, 'square', 1] : [[n], v === 6 ? -130 : -330, top, 'square'], [[n], hook ? 120 : 40, top, 'triangle'], [[n], 470, top + dn, 'square']);
   }
   return { lines, stations };
 }
@@ -2941,6 +2995,10 @@ const SCENE = {
   sea1(w, h, B) { return wSea(w, h, B, 1); },
   sea2(w, h, B) { return wSea(w, h, B, 2); },
   sea3(w, h, B) { return wSea(w, h, B, 3); },
+  sea4(w, h, B) { return wSea(w, h, B, 4); },
+  sea5(w, h, B) { return wSea(w, h, B, 5); },
+  sea6(w, h, B) { return wSea(w, h, B, 6); },
+  sea7(w, h, B) { return wSea(w, h, B, 7); },
   city(w, h, B) {
     const tall = h > w * 1.1, s = tall ? Math.min(w / 760, h / 1300) : Math.max(w / 1400, h / 875), k = clamp(s * .95, .72, 1.25);
     const cx = w / 2, cy = h / 2, M = ([a, b]) => tall ? [cx + b * s, cy + a * s] : [cx + a * s, cy + b * s];
