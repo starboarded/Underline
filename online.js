@@ -129,7 +129,11 @@ let admTab = 'players'; // the admin screen's tab: players | editors | cities
 let lbCity = ls.get('lbcity') || 'london', boardSeq = 0, opener = null, sessionSeq = 0, setKey = '', setSeq = 0;
 
 // ---------- hooks the game calls ----------
+// Whether this browser has a sign-in stored: until Supabase confirms it, the welcome screen goes by this.
+const stored = (() => { try { return !!localStorage.getItem('sb-' + new URL(SUPABASE_URL).hostname.split('.')[0] + '-auth-token'); } catch (e) { return false; } })();
 window.ULX = {
+  signedIn() { return state === 'in' ? !!user : state !== 'out' && stored; },   // offline, a stored sign-in still counts
+  played() { return !!user && Object.keys(mine).length > 0; },   // on any leaderboard: a game played to its end
   best(id) { const r = user && me && mine[id]; return r ? { score: r.score, days: r.days } : null; },
   menu() {
     bar(); entryUI();
@@ -154,11 +158,15 @@ window.ULX = {
     if (sb) el.querySelector('.row')?.insertAdjacentHTML('beforeend', `<button class="btn" data-ol="board" data-city="${esc(info.city)}">Leaderboard</button>`);
     cardLine();
   },
+  pause(el, city) {
+    if (sb && MAPS.some(m => m.id === city)) el.querySelector('.row')?.insertAdjacentHTML('beforeend', `<button class="btn" data-ol="board" data-city="${esc(city)}">Leaderboard</button>`);
+  },
   settings() { setKey = ''; renderSettings(); }
 };
 
 function refresh() {
   if (window.UL && !window.UL.playing) window.UL.menu(); else bar();
+  window.UL?.account?.();
   cardLine();
   renderSettings();
 }
@@ -802,6 +810,7 @@ const back = new URLSearchParams(location.search + '&' + location.hash.slice(1))
 const backErr = back.get('error_description') || back.get('error');
 
 useLevels(ls.get('levels') || []);
+window.UL?.account?.();
 function init() {
   if (!window.supabase || !window.supabase.createClient) { state = 'error'; bar(); return; }
   sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {

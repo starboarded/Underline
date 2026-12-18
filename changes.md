@@ -1,8 +1,8 @@
 # Changes
 
-- Total changes: 114
-- Features: 58
-- Fixes: 56
+- Total changes: 117
+- Features: 60
+- Fixes: 57
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
 
@@ -122,3 +122,6 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 112 | 2026-12-18 | Feature | The tutorial can be played again any time: from the welcome screen, a Tutorial button next to Settings at the top of the main menu, and Settings. Its pause menu restarts or exits it. |
 | 113 | 2026-12-18 | Feature | Fewer hints, now that the tutorial teaches the game: the pause card is just its buttons (no score line or controls list), the weekly card drops the upgrade descriptions, the results card drops the paragraph under its buttons, the menu drops its tagline and the line under Made by players, and the game no longer shows "Drag from one station to another" at the start. The in-game messages (no lines, crossings or room left, and the rest) stay. |
 | 114 | 2026-12-18 | Fix | A test game from the city editor no longer stops to ask which saved game to keep when another tab saves: it never saves, so there is nothing to choose between. |
+| 115 | 2026-12-18 | Fix | Line ends (the Ts) sit on the middle of their stations where a link runs dead straight between two stations a little off a straight run. The link's small offset, meant to hide under the stations, was carrying the Ts with it, so they stood a few pixels to one side. |
+| 116 | 2026-12-18 | Feature | A signed-in player who has played a level before (a best or a saved game in this browser, a minute or more of play here, or a score on the account's leaderboards) gets a single Continue on the welcome screen instead of Start the tutorial and Skip. It shows straight away when the browser has a sign-in stored, and the screen's words don't move when it changes. |
+| 117 | 2026-12-18 | Feature | The pause menu has a Leaderboard button (online, not in the tutorial or a test game) that opens the city's board over the paused game and closes back to the pause menu. The pause card widens to keep its four buttons on one row. |

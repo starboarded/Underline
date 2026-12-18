@@ -899,9 +899,15 @@ function rebuildAll() {
     if (sig !== L.sig) { L.sig = sig; L.path = buildPath(L, segs); L.changed = true; }
     L.hd = [];
     if (!L.loop) {
-      const n = L.st.length;
-      stubs.push({ L, end: 'head', S: L.st[0], p0: segs[0].pts[0], a: m8(leaveIdx(L, L.st[0], L.st[1]) + 4) });
-      stubs.push({ L, end: 'tail', S: L.st[n - 1], p0: segs[segs.length - 1].pts.at(-1), a: m8(leaveIdx(L, L.st[n - 1], L.st[n - 2]) + 4) });
+      // A T starts where its lane ends, less what a link snapped dead straight (SNAP) is set off the station: that
+      // offset is only there to hide under the stop, and a T beyond it would sit off the station's middle.
+      const endAt = (S, g, q) => {
+        const B = bun.get(gk(L, g.a, g.b)), r = S === B.A ? B.sh.raw[0] : B.sh.raw.at(-1);
+        return [q[0] - (r[0] - S.x), q[1] - (r[1] - S.y)];
+      };
+      const n = L.st.length, g0 = segs[0], g1 = segs[segs.length - 1];
+      stubs.push({ L, end: 'head', S: L.st[0], p0: endAt(L.st[0], g0, g0.pts[0]), a: m8(leaveIdx(L, L.st[0], L.st[1]) + 4) });
+      stubs.push({ L, end: 'tail', S: L.st[n - 1], p0: endAt(L.st[n - 1], g1, g1.pts.at(-1)), a: m8(leaveIdx(L, L.st[n - 1], L.st[n - 2]) + 4) });
     } else stubs.push(loopTee(L, segs));
   }
   placeStubs(stubs);
@@ -1743,13 +1749,14 @@ function pauseMenu() {
   if (!G || G.over || G.modal) return;
   G.paused = true; autosave();
   openVeil(`<h2 style="margin-bottom:18px">Paused</h2>
-    <div class="row"><button class="btn pri" id="resume">Resume</button><button class="btn" id="restart">${G.tut ? 'Restart tutorial' : 'Restart'}</button><button class="btn" id="toCities">${G.test ? esc(G.test.back) : G.tut ? 'Exit tutorial' : 'Main menu'}</button></div>`);
+    <div class="row"><button class="btn pri" id="resume">Resume</button><button class="btn" id="restart">${G.tut ? 'Restart tutorial' : 'Restart'}</button><button class="btn" id="toCities">${G.test ? esc(G.test.back) : G.tut ? 'Exit tutorial' : 'Main menu'}</button></div>`, true);
   $('#resume').onclick = () => { G.paused = false; closeVeil(); };
   $('#restart').onclick = playAgain;
   $('#toCities').onclick = toMenu;
+  if (!G.test && !G.tut) ULX().pause?.($('#card'), G.m.id);   // online: the city's leaderboard, over the paused game
   $('#resume').focus();
 }
-function openVeil(html) { staleOpen = false; $('#card').innerHTML = html; $('#veil').hidden = false; }
+function openVeil(html, fit = false) { staleOpen = false; $('#card').innerHTML = html; $('#card').classList.toggle('fit', fit); $('#veil').hidden = false; }
 function closeVeil() { staleOpen = false; $('#veil').hidden = true; $('#card').innerHTML = ''; }
 const controlsHTML = () => $('#controls').content.querySelector('ul').innerHTML;
 // Settings, from the main menu: account (online.js fills it in), lifetime stats and the controls.
@@ -1779,7 +1786,7 @@ function closeSettings() { if (!settingsOpen) return; settingsOpen = false; clos
 $('#settingsBtn').onclick = openSettings;
 $('#tutBtn').onclick = startTutorial;
 $('#wTut').onclick = startTutorial;
-$('#wSkip').onclick = () => { hideWelcome(); $('#settingsBtn').focus({ preventScroll: true }); };
+$('#wSkip').onclick = $('#wGo').onclick = () => { hideWelcome(); $('#settingsBtn').focus({ preventScroll: true }); };
 
 // ---------- simulation ----------
 function tick(dt) {
@@ -2532,9 +2539,24 @@ function showWelcome(kind) {
   WEL.on = true; WEL.t0 = performance.now(); WEL.scene = null; WEL.key = '';
   el.dataset.logo = WEL.kind; el.classList.remove('out'); el.hidden = false;
   $('#menu').inert = true;   // the menu waits behind it
-  $('#wNote').hidden = !store.get('tutDone');
+  welMode();
   cancelAnimationFrame(WEL.raf); WEL.raf = requestAnimationFrame(welFrame);
   $('.wbox').focus({ preventScroll: true });   // the next Tab reaches the tutorial button
+}
+// Signed in, a player who has played a level before (on this browser, or on the account's leaderboards) is
+// welcomed back with one Continue to the main menu in place of the tutorial. online.js knows who is signed in;
+// it calls UL.account() as that changes, and until the session is confirmed goes by whether one is stored.
+function playedBefore() {
+  if (readSave() || lifetime().sec >= 60) return true;
+  try { for (let i = 0; i < localStorage.length; i++) if (localStorage.key(i).startsWith('underline.best.')) return true; } catch (e) { }
+  return !!ULX().played?.();
+}
+function welMode() {
+  const back = !!ULX().signedIn?.() && playedBefore();
+  $('#wTut').hidden = back; $('#wGo').hidden = !back;
+  $('#wSkip').style.visibility = back ? 'hidden' : '';   // keeps its room, so nothing on the screen moves
+  $('#wNote').style.visibility = back || store.get('tutDone') ? '' : 'hidden';
+  $('#welcome').dataset.back = back ? '1' : '';
 }
 function hideWelcome() {
   if (!WEL.on) return;
@@ -3138,7 +3160,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) autos
 window.addEventListener('pagehide', autosave);
 document.addEventListener('freeze', autosave);   // Chrome freezing a background tab, which may then be discarded
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
-window.UL = { menu() { if (!G) buildMenu(); }, get playing() { return !!G; }, saveStats, lifetime, addLevels, test: testLevel,
+window.UL = { menu() { if (!G) buildMenu(); }, account() { if (WEL.on) welMode(); }, get playing() { return !!G; }, saveStats, lifetime, addLevels, test: testLevel,
   // for the city editor (editor.js)
   lib: { PW, PH, EXTENT, VIEW_MIN, DAY, ST_R, IX_PAD, LW, MAX_LINES, LEVEL_WEEKS, PAPER, WATER, SHORE, INK, CASE, ALERT, COMMON, SHAPES, PALETTES, PACES, CITY_ORDER, RULES, UNLOCK,
     shapePath, prepMap, buildMask, levelPlan, levelStations, cityName, maps: () => MAPS.filter(m => !m.custom), bestOf } };
