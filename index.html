@@ -62,6 +62,12 @@ button{font:inherit;color:inherit}
 .tab.closing{opacity:.3}
 #tabs.del .tab.used{cursor:pointer;transition:box-shadow .12s}
 #tabs.del .tab.used:hover,#tabs.del .tab.used:focus-visible{outline:none;box-shadow:0 0 0 2.5px #fff,0 0 0 4.5px var(--ink)}
+#tabList{display:contents}
+.undo{position:absolute;right:calc(100% + 8px);top:50%;transform:translateY(-50%);width:36px;height:36px;padding:0;border:1px solid var(--edge);border-radius:50%;background:rgba(255,255,255,.9);box-shadow:0 1px 2px rgba(26,31,41,.06);color:var(--ink);display:grid;place-items:center;cursor:pointer;animation:undoIn .18s ease-out}
+.undo[hidden]{display:none}
+.undo:hover{background:#fff;box-shadow:0 2px 6px rgba(26,31,41,.14)}
+.undo:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+@keyframes undoIn{from{opacity:0;transform:translateY(-50%) scale(.6)}}
 #toast{position:absolute;top:84px;left:50%;transform:translate(-50%,-6px);background:var(--ink);color:#fff;padding:8px 14px;border-radius:9px;font-size:15px;opacity:0;transition:opacity .2s,transform .2s;white-space:nowrap}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 #viewbar{bottom:92px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:6px 6px 6px 14px;font-size:15px;font-weight:600;white-space:nowrap}
@@ -139,7 +145,7 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
 @media(max-width:640px){
  .tl{min-width:0;padding:6px 10px 8px}.city{font-size:16px}
  .riders b{font-size:24px}.speed button,.iconbtn{width:36px;height:36px}
- .bc{bottom:66px;padding:9px 10px;gap:6px}.tab{width:24px}
+ .bc{bottom:66px;padding:9px 10px;gap:6px}.tab{width:24px}.undo{width:32px;height:32px;right:calc(100% + 6px)}
  #hud .bl{left:50%;transform:translateX(-50%)}.item{height:44px;padding:0 8px 0 6px}
  #viewbar{bottom:122px;font-size:14px;gap:8px;padding:5px 5px 5px 11px}
  .choices{grid-template-columns:1fr}
@@ -167,7 +173,7 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
 .wkick{margin:0;font-size:clamp(18px,2.3vw,25px);font-weight:600;color:var(--mute);letter-spacing:.01em}
 .wtitle{margin:0;font-size:clamp(56px,11.5vw,128px);line-height:1;letter-spacing:-.035em;font-weight:700}
 .wtitle span{display:inline-block}
-.wbtns{display:grid;justify-items:center;gap:6px;margin-top:38px}
+.wbtns{display:grid;justify-items:center;gap:6px;margin-top:clamp(64px,10vh,92px)}
 .wgo[hidden]{display:none}
 .wgo{height:60px;padding:0 26px 0 30px;font-size:19px;border-radius:15px;display:inline-flex;align-items:center;gap:12px;box-shadow:0 10px 28px rgba(26,31,41,.22);transition:transform .15s,box-shadow .15s}
 .wgo:hover{transform:translateY(-1px);box-shadow:0 14px 32px rgba(26,31,41,.26)}
@@ -178,15 +184,8 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
 .wskip:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 .wnote{margin:10px 0 0;font-size:13px;color:var(--mute)}
 #welcome .wkick,#welcome .wtitle span,#welcome .wbtns,#welcome .wnote{animation:wIn .75s cubic-bezier(.2,.7,.2,1) both}
-#welcome .wkick{animation-delay:var(--d1,.45s)}#welcome .wtitle span{animation-delay:var(--d2,.6s)}#welcome .wbtns,#welcome .wnote{animation-delay:var(--d3,1.2s)}
+#welcome .wkick{animation-delay:.3s}#welcome .wtitle span{animation-delay:.45s}#welcome .wbtns,#welcome .wnote{animation-delay:1.7s}
 @keyframes wIn{from{opacity:0;transform:translateY(14px)}}
-#welcome[data-logo=mark] .wbox{padding-top:clamp(120px,24vh,210px)}
-#welcome[data-logo=mark]{--d1:1.1s;--d2:1.25s;--d3:1.7s}
-#welcome[data-logo=underline]{--d1:.1s;--d2:.2s;--d3:1.9s}
-#welcome[data-logo=underline] .wbtns,#welcome[data-logo=bundle] .wbtns,#welcome[data-logo^=sea] .wbtns{margin-top:clamp(64px,10vh,92px)}
-#welcome[data-logo=bundle]{--d1:.15s;--d2:.3s;--d3:1.6s}
-#welcome[data-logo^=sea]{--d1:.3s;--d2:.45s;--d3:1.7s}
-#welcome[data-logo=city]{--d1:.35s;--d2:.5s;--d3:1.4s}
 @media (prefers-reduced-motion:reduce){#welcome *{animation:none!important}#welcome{transition:none}}
 /* tutorial */
 .coach{padding:12px 16px 14px;box-shadow:0 8px 28px rgba(26,31,41,.14);border-radius:14px;background:rgba(255,255,255,.96)}
@@ -240,7 +239,8 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
       <li><b>Bends and rivers</b>Lines turn at most 90° at a stop. Where a line has to double back, it turns 90° at the stop and its links bend in 45° steps to finish the turn. A link over water is drawn dotted and uses one tunnel or bridge, however many times it crosses; lines take a dry route whenever there is one. A line drawn hollow is passing a station it doesn't stop at.</li>
       <li><b>Busy stations</b>Lines that share a stretch run side by side, each in its own lane, and keep their order along it. Up to 3 lines can leave a station the same way, and 4 an interchange; a line that would be one too many is sent out another way, or refused if there is none.</li>
       <li><b>Loops</b>Drag an end onto the line's first stop to close a loop. To open it, pull the loop's T toward the side that should come loose.</li>
-      <li><b>Trains and upgrades</b>Trains stop only where riders get on or off, and at the ends of a line; elsewhere they run straight through. A train dropped on a line sets off toward an overcrowded station on it, or else the nearest one with riders waiting. Drag trains between lines, or off the network to put them away. Drag carriages onto trains and interchanges onto stations; a carriage dropped on a line joins that line's nearest train, outlined while you drag. Held over a line, a train or carriage lies along it in a faded tint of the line it would join. Grab a carriage behind a train to move it to another train, or drop it off the network to put it away; it uncouples at the next stop.</li>
+      <li><b>Trains and upgrades</b>Trains stop only where riders get on or off, and at the ends of a line; elsewhere they run straight through. A train dropped on a line sets off toward an overcrowded station on it, or else the nearest one with riders waiting. Drag trains between lines, or off the network to put them away. An empty train can be slid along its own line to wherever you want it, live, even while the game runs: it calls at a stop you leave it on, or runs on the way it faces. Drag carriages onto trains and interchanges onto stations; a carriage dropped on a line joins that line's nearest train, outlined while you drag. Held over a line, a train or carriage lies along it in a faded tint of the line it would join. Grab a carriage behind a train to move it to another train, or drop it off the network to put it away; it uncouples at the next stop.</li>
+      <li><b>Undo</b>While paused, an arrow appears left of the colour tags once you change something: each click (or Ctrl+Z) takes back one change, newest first, until there are none left. There is no redo, and running the game again forgets the changes made while it was paused.</li>
       <li><b>Weeks</b>Every Monday brings a new train and a choice of two upgrades. Each city offers the same upgrades in the same weeks every game: new lines and crossings early, carriages and interchanges later, and up to 7 lines. A station left overcrowded too long ends the game. Space pauses.</li>
       <li><b>A complete city</b>Once a city has 43 stations, no more appear, but riders keep coming 15% faster every week.</li>
       <li><b>Busier cities</b>Riders gather three times as fast at a station no line stops at. In the cities you unlock, crowds turn up all at once, a station fails faster the more it overflows, and the city gets busier every week.</li>
@@ -266,7 +266,7 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
     <button class="iconbtn" id="menuBtn" aria-label="Pause menu"><svg width="18" height="18" viewBox="0 0 18 18"><path d="M2 4h14M2 9h14M2 14h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
   </div>
   <div class="panel bl" id="inv"></div>
-  <div class="panel bc" id="tabs" aria-label="Lines"></div>
+  <div class="panel bc" id="tabs" aria-label="Lines"><button class="undo" id="undoBtn" aria-label="Undo the last change" title="Undo the last change" hidden><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M6.5 3.5L3 7l3.5 3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 7H11a4 4 0 0 1 0 8H7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button><span id="tabList"></span></div>
   <div id="toast" role="status"></div>
   <div class="panel coach" id="coach" role="region" aria-label="Tutorial" aria-live="polite" hidden></div>
   <div class="panel" id="viewbar" hidden><span>The network when it shut down</span><button class="btn" id="viewBack">Back to results</button></div>
@@ -289,7 +289,7 @@ footer{max-width:1240px;margin:0 auto;padding:12px max(4vw,16px) 28px;font-size:
 <div class="veil" id="veil" hidden><div class="card" id="card" role="dialog" aria-modal="true"></div></div>
 
 <script src="maps.js?v=254e2241"></script>
-<script src="game.js?v=57478ecb"></script>
+<script src="game.js?v=3dffdebd"></script>
 <!--online--><script src="editor.js?v=e558e28c"></script><script src="online.js?v=484b3235"></script><!--/online-->
 </body>
 </html>
