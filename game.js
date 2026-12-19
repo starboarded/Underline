@@ -1591,13 +1591,23 @@ function validSave(d) {
     Array.isArray(d.stations) && Array.isArray(d.lines) && Array.isArray(d.trains);
 }
 function readSave() { const d = store.get('save'); return validSave(d) ? d : null; }
-// Writes the save slot (json, or null to empty it). False only when the browser refused to store it.
+// Writes this tab's game to the save slot (json, or null to empty it). False only when the browser refused to store it.
 function writeSave(json) {
   if (superseded || SIM) return true;
   try {
     const cur = localStorage.getItem(SAVE_KEY);
     if (saveSeen !== undefined && cur !== saveSeen) { superseded = true; return true; }   // another tab saved since
     if (json === cur) { saveSeen = json; return true; }
+  } catch (e) { return false; }
+  if (!putSlot(json)) return false;
+  saveSeen = json;
+  ULX().saved?.();   // online: a copy goes to the account
+  return true;
+}
+function putSlot(json) {
+  try {
+    const cur = localStorage.getItem(SAVE_KEY);
+    if (json === cur) return true;
     if (json === null) localStorage.removeItem(SAVE_KEY);
     else {
       try { localStorage.setItem(SAVE_KEY, json); } catch (e) {
@@ -1607,7 +1617,7 @@ function writeSave(json) {
         try { localStorage.setItem(SAVE_KEY, json); } catch (e2) { if (cur !== null) try { localStorage.setItem(SAVE_KEY, cur); } catch (e3) { /* gone */ } throw e2; }
       }
     }
-    saveSeen = json; return true;
+    return true;
   } catch (e) { return false; }
 }
 function autosave() {
@@ -1624,7 +1634,7 @@ function resumeSave() {
   try { ok = restore(d); } catch (e) { console.error('Underline: the saved game failed to load', e); ok = false; }
   if (ok) { saveSeen = raw; return true; }
   G = null; drag = null; showMenu();
-  if (!SIM) try { if (raw) localStorage.setItem('underline.saveBad', raw); localStorage.removeItem(SAVE_KEY); } catch (e) { /* storage unavailable */ }
+  if (!SIM) try { if (raw) localStorage.setItem('underline.saveBad', raw); localStorage.removeItem(SAVE_KEY); ULX().saved?.(); } catch (e) { /* storage unavailable */ }
   buildMenu();
   if (raw) toast('The saved game couldn’t be opened, so it was cleared', 4000);
   return false;
@@ -1648,6 +1658,64 @@ window.addEventListener('storage', e => {
   if (G) { if (e.newValue !== saveSeen) superseded = true; }
   else menuStale = true;   // the menu's Resume tile is out of date
 });
+// ---------- cloud saves ----------
+// Signed in on the hosted site, online.js keeps a copy of the saved game on the account, and brings in a game saved
+// there from another device: straight into the slot when no game is open here and this browser's save hasn't changed
+// since it last matched the account's, and otherwise after asking which game to keep (cloudCard). It hears of every
+// change to the slot (ULX().saved, above) and reaches the slot through UL.save (at the end).
+const liveGame = () => !!G && !G.test && !G.tut && !G.over;   // a game that is saved to the slot
+const slotText = () => { try { return localStorage.getItem(SAVE_KEY); } catch (e) { return null; } };
+let cloudAsk = null, cloudOpen = false;   // the question waiting to be asked: { cloud: the account's save, at: when it was saved, pick(which) }
+// Puts the account's game in the slot, opening it in place of a game being played here.
+function useSave(json) {
+  if (!putSlot(json)) return false;
+  if (liveGame()) {
+    if (json !== null) resumeSave(); else { G = null; drag = null; showMenu(); buildMenu(); }
+  } else menuStale = true;   // the Resume tile is drawn again
+  return true;
+}
+function askCloud(o) {
+  cloudAsk = o;
+  if (cloudOpen) { cloudOpen = false; if (o) cloudCard(); else { closeVeil(); if (G && !G.over) G.paused = false; } }
+}
+const agoText = at => {
+  const m = Math.max(0, Math.round((Date.now() - Date.parse(String(at).replace(/(\.\d{3})\d+/, '$1'))) / 60000));   // Postgres gives microseconds
+  return !Number.isFinite(m) ? '' : m < 1 ? 'just now' : m < 60 ? m + (m === 1 ? ' minute ago' : ' minutes ago')
+    : m < 1440 ? Math.round(m / 60) + (m < 90 ? ' hour ago' : ' hours ago') : Math.round(m / 1440) + (m < 2160 ? ' day ago' : ' days ago');
+};
+const parseSave = json => { try { return JSON.parse(json); } catch (e) { return null; } };
+function saveLine(json) {
+  const d = parseSave(json);
+  if (!validSave(d)) return 'a game this browser can’t open yet';
+  const m = MAPS.find(x => x.id === d.map);
+  return `${esc(m.name)}${d.relaxed ? ' (relaxed)' : ''}: week ${Math.floor(d.day / 7) + 1}, ${DAYN[d.day % 7]}, ${d.score} riders`;
+}
+function cloudCard() {
+  const o = cloudAsk, live = liveGame(), at = agoText(o.at);
+  if (live) { G.paused = true; autosave(); }
+  const cloud = saveLine(o.cloud) + (at ? `, saved ${at}` : '');
+  openVeil(live ? `<h2>Saved on another device</h2><p>Your account has a different game, saved on another device after this one was last saved there.</p>
+    <p>The account’s game is ${cloud}.</p>
+    <div class="row"><button class="btn pri" id="cvCloud">Load the account’s game</button><button class="btn" id="cvLocal">Keep playing this one</button></div>
+    <p class="small">Keep playing this one and it replaces the game on your account.</p><p class="small cvmsg" id="cvMsg" role="alert" hidden></p>`
+    : `<h2>Two saved games</h2><p>This browser and your account have different games saved. Keep one, and it replaces the other.</p>
+    <p><b>Your account:</b> ${cloud}.<br><b>This browser:</b> ${saveLine(slotText())}.</p>
+    <div class="row"><button class="btn pri" id="cvCloud">Use the account’s game</button><button class="btn" id="cvLocal">Keep this browser’s game</button></div><p class="small cvmsg" id="cvMsg" role="alert" hidden></p>`);
+  cloudOpen = true;
+  const say = t => { const m = $('#cvMsg'); m.textContent = t; m.hidden = false; };   // over the card: a toast would be under it
+  const done = which => {
+    if (cloudAsk !== o) return;
+    // opening a game this browser can't open would clear it, here and then on the account
+    if (which === 'cloud' && live && o.cloud !== null && !validSave(parseSave(o.cloud))) { say('That game can’t be opened on this browser yet.'); return; }
+    if (which === 'cloud' && !useSave(o.cloud)) { say('This browser isn’t letting the game save: it’s blocking or out of storage.'); return; }
+    cloudAsk = null; cloudOpen = false;
+    if (which === 'local' || !G) { closeVeil(); if (G) G.paused = false; }
+    o.pick(which);
+  };
+  $('#cvCloud').onclick = () => done('cloud');
+  $('#cvLocal').onclick = () => done('local');
+  $('#cvCloud').focus();
+}
 function showMenu() { closeVeil(); $('#viewbar').hidden = true; $('#hud').hidden = true; $('#menu').hidden = false; }
 function toMenu() { if (G && G.test) { leaveTest(); return; } if (G && G.tut) { tutExit(); return; } autosave(); G = null; drag = null; showMenu(); buildMenu(); }
 function setSpeed(s, byPlayer = false) {
@@ -1758,8 +1826,8 @@ function pauseMenu() {
   if (!G.test && !G.tut) ULX().pause?.($('#card'), G.m.id);   // online: the city's leaderboard, over the paused game
   $('#resume').focus();
 }
-function openVeil(html, fit = false) { staleOpen = false; $('#card').innerHTML = html; $('#card').classList.toggle('fit', fit); $('#veil').hidden = false; }
-function closeVeil() { staleOpen = false; $('#veil').hidden = true; $('#card').innerHTML = ''; }
+function openVeil(html, fit = false) { staleOpen = cloudOpen = false; $('#card').innerHTML = html; $('#card').classList.toggle('fit', fit); $('#veil').hidden = false; }
+function closeVeil() { staleOpen = cloudOpen = false; $('#veil').hidden = true; $('#card').innerHTML = ''; }
 const controlsHTML = () => $('#controls').content.querySelector('ul').innerHTML;
 // Settings, from the main menu: account (online.js fills it in), lifetime stats and the controls.
 let settingsOpen = false;
@@ -2218,7 +2286,7 @@ window.addEventListener('keydown', e => {
   if (!G) { if (e.key === 'Escape') { if (WEL.on && !settingsOpen) hideWelcome(); else closeSettings(); } return; }
   if (e.code === 'Space' && !G.modal && !G.over && !G.paused) { e.preventDefault(); setSpeed(G.speed ? 0 : G.lastSpeed || 1, true); }
   else if ((e.key === '1' || e.key === '2') && !G.modal && !G.over && !G.paused) setSpeed(+e.key);
-  else if (e.key === 'Escape') { if (staleOpen) return; if (G.paused) { G.paused = false; closeVeil(); } else pauseMenu(); }
+  else if (e.key === 'Escape') { if (staleOpen || cloudOpen) return; if (G.paused) { G.paused = false; closeVeil(); } else pauseMenu(); }
   else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !G.paused && canUndo()) { e.preventDefault(); undo(); }
 });
 window.addEventListener('resize', resize);
@@ -3266,8 +3334,13 @@ function frame(ts) {
     if (editDue && !drag) { editDue = false; autosave(); }
     if (G && G.tut) tutUpdate(real);
     if (G && superseded && !G.test && !G.tut && !staleOpen && !document.hidden && !G.over && !G.modal && !drag) staleCard();
+    else if (cloudAsk && !cloudOpen && liveGame() && !superseded && !staleOpen && !document.hidden && !G.modal && !drag) cloudCard();
     if (G) { updCam(dt); hud(); }
-  } else if (menuStale && !document.hidden && !$('#menu').hidden) buildMenu();
+  } else {
+    if (menuStale && !document.hidden && !$('#menu').hidden) buildMenu();
+    // at the main menu, once nothing else is open over it
+    if (cloudAsk && !cloudOpen && !WEL.on && !document.hidden && !$('#menu').hidden && !document.querySelector('.veil:not([hidden])')) cloudCard();
+  }
   render(ts);
   requestAnimationFrame(frame);
 }
@@ -3290,10 +3363,13 @@ window.addEventListener('pagehide', autosave);
 document.addEventListener('freeze', autosave);   // Chrome freezing a background tab, which may then be discarded
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
 window.UL = { menu() { if (!G) buildMenu(); }, account() { if (WEL.on) welMode(); }, get playing() { return !!G; }, saveStats, lifetime, addLevels, test: testLevel,
+  // for cloud saves (online.js): the slot's text, whether a game saved to it is open, saving that game now, putting
+  // the account's game in the slot, and asking which game to keep (null: no longer)
+  save: { text: slotText, live: liveGame, flush() { if (liveGame()) autosave(); }, use: useSave, ask: askCloud },
   // for the city editor (editor.js)
   lib: { PW, PH, EXTENT, VIEW_MIN, DAY, ST_R, IX_PAD, LW, MAX_LINES, LEVEL_WEEKS, PAPER, WATER, SHORE, INK, CASE, ALERT, COMMON, SHAPES, PALETTES, PACES, CITY_ORDER, RULES, UNLOCK,
     shapePath, prepMap, buildMask, levelPlan, levelStations, cityName, maps: () => MAPS.filter(m => !m.custom), bestOf } };
-window.__ul = { RULES, PACE, UNLOCK, get G() { return G; }, start: startCity, snapshot, restore, resumeSave, get saving() { return { superseded, staleOpen, editDue, seen: saveSeen === undefined ? 'unset' : saveSeen === null ? 'empty' : 'set' }; }, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned = Math.min(MAX_LINES, G.linesOwned + 1); else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, laneCmp, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, editOK, portCap, updCam, viewF, teeParts, ghostSegs, addTrainAt, mkTrain, startDir, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, boardOK, nextOf, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam,
+window.__ul = { RULES, PACE, UNLOCK, get G() { return G; }, start: startCity, snapshot, restore, resumeSave, get saving() { return { superseded, staleOpen, editDue, seen: saveSeen === undefined ? 'unset' : saveSeen === null ? 'empty' : 'set', cloud: cloudAsk ? (cloudOpen ? 'open' : 'waiting') : 'none' }; }, banksFor, bankOf, addStationT: () => addStation(pickShape()), routes, ride, bestAt, step(sec) { for (let i = 0; i < sec * 30 && G && !G.over; i++) { if (G.modal) { const c = G.modal.choices[0]; if (c === 'line') G.linesOwned = Math.min(MAX_LINES, G.linesOwned + 1); else if (c === 'carriage') G.inv.cars++; else if (c === 'interchange') G.inv.ix++; else G.crossTotal += 2; G.modal = null; closeVeil(); } tick(1 / 30); } }, edit: { isWater, laneCmp, solveAll, headingAt, overlap, corridors, addCorridor, shapesOf, turnCost, arriveIdx, leaveIdx, freeShape, pick, hoverAt, trainAt, toWorld, newLine, rebuildAll, closeLine, editOK, portCap, updCam, viewF, teeParts, ghostSegs, addTrainAt, mkTrain, startDir, firstTrain, trainCarAt, pointAt, segHover, startDrag, moveDrag, endDrag, boardOK, nextOf, get drag() { return drag; } }, w2s: (x, y) => ({ x: cam.ox + x * cam.s, y: cam.oy + y * cam.s }), cam,
   tut: { start: startTutorial, exit: tutExit, go: tutGo, steps: TUT_STEPS, st: TS, get on() { return !!(G && G.tut); }, get i() { return G && G.tut ? G.tut.i : -1; } },
   welcome: { show: showWelcome, hide: hideWelcome, get on() { return WEL.on; } } };
 })();

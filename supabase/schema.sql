@@ -11,11 +11,13 @@
 -- admins        accounts that may see everyone's stats.
 -- editors       accounts an admin lets use the city editor (admins always can).
 -- levels        cities made in the city editor: drafts, cities in review and the published ones the game loads.
+-- saves         each player's game in progress, so it carries over to their other devices.
 --
 -- Anyone can read usernames and scores. Signed-in people can only write their own rows.
 -- A score only ever goes up: a lower score sent later changes nothing.
 -- Stats only grow, through add_play() and add_guest_play(), and only their owner and admins can read them.
--- Editors change only their own drafts; submitting, publishing and the rest go through the functions at the end.
+-- Editors change only their own drafts; submitting, publishing and the rest go through functions.
+-- A saved game is private to its player and changes only through put_save().
 
 create table if not exists public.players (
   id uuid primary key references auth.users (id) on delete cascade,
@@ -498,6 +500,63 @@ begin
     execute format('grant execute on function public.%s to authenticated', f);
   end loop;
 end $$;
+
+-- ---------- saved games ----------
+-- The game in progress, kept with the account so it can be picked up on another device: one per player and game.
+-- The game sends the whole save, the text it keeps on the browser, through put_save(). That replaces only the
+-- revision the device last saw, so a device that has fallen behind can't put an older game over a newer one: it
+-- gets null back, reads the save again and asks the player which game to keep. A finished game is put as null and
+-- the row stays, so the revision only ever goes up.
+
+create table if not exists public.saves (
+  player_id uuid not null references public.players (id) on delete cascade,
+  game text not null,
+  data text,                                  -- the save, exactly as the game wrote it; null: no game in progress
+  rev bigint not null default 1,              -- one more with every put_save()
+  updated_at timestamptz not null default now(),
+  primary key (player_id, game),
+  constraint save_game_format check (game ~ '^[a-z0-9-]{1,32}$'),
+  constraint save_data check (data is null or case when octet_length(data) > 200000 then false else jsonb_typeof(data::jsonb) = 'object' end)
+);
+
+-- Saves the game in progress (p_data, or null when there's none any more) over revision p_rev, the one this device
+-- last read or wrote (0: it has seen none). Returns the new revision, or null when the save has changed since p_rev.
+create or replace function public.put_save(p_game text, p_data text, p_rev bigint) returns bigint
+language plpgsql security definer set search_path = '' as $$
+declare
+  uid uuid := auth.uid();
+  r bigint;
+begin
+  if uid is null then
+    raise exception 'sign in to save games' using errcode = '42501';
+  end if;
+  if p_rev is null or p_rev < 0 then
+    raise exception 'put_save needs the revision the save replaces' using errcode = '22023';
+  end if;
+  if octet_length(p_data) > 200000 then
+    raise exception 'that saved game is too big' using errcode = '22023';
+  end if;
+  if p_rev = 0 then
+    insert into public.saves (player_id, game, data) values (uid, p_game, p_data)
+      on conflict (player_id, game) do nothing
+      returning rev into r;
+  else
+    update public.saves set data = p_data, rev = rev + 1, updated_at = now()
+      where player_id = uid and game = p_game and rev = p_rev
+      returning rev into r;
+  end if;
+  return r;
+end $$;
+
+alter table public.saves enable row level security;
+drop policy if exists "Your own saved games" on public.saves;
+create policy "Your own saved games" on public.saves
+  for select to authenticated using (player_id = (select auth.uid()));
+
+revoke all on public.saves from anon, authenticated;
+grant select on public.saves to authenticated;
+revoke all on function public.put_save(text, text, bigint) from public, anon;
+grant execute on function public.put_save(text, text, bigint) to authenticated;
 
 -- Admins. Add an account by its username (it must have picked one first), then run this file again.
 insert into public.admins (player_id)

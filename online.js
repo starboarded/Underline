@@ -1,5 +1,5 @@
-// Underline online: Google sign-in, usernames, per-city leaderboards, lifetime stats and the city editor's
-// cities, through Supabase.
+// Underline online: Google sign-in, usernames, per-city leaderboards, lifetime stats, the saved game on the
+// account and the city editor's cities, through Supabase.
 // Only the hosted site loads this file; the offline single-file build leaves it out, and the
 // game plays the same without it. It plugs into the game through window.ULX (see game.js).
 (() => {
@@ -137,6 +137,7 @@ window.ULX = {
   best(id) { const r = user && me && mine[id]; return r ? { score: r.score, days: r.days } : null; },
   menu() {
     bar(); entryUI();
+    if (cloudTimer) { clearTimeout(cloudTimer); cloudTimer = 0; cloud(() => pushSave()); }   // back at the menu: the save goes up now
     if (!me) return;
     for (const b of document.querySelectorAll('.cityc[data-id]')) {
       const r = mine[b.dataset.id], loc = ls.get('best.' + b.dataset.id), sp = b.querySelector('.best');
@@ -161,7 +162,8 @@ window.ULX = {
   pause(el, city) {
     if (sb && MAPS.some(m => m.id === city)) el.querySelector('.row')?.insertAdjacentHTML('beforeend', `<button class="btn" data-ol="board" data-city="${esc(city)}">Leaderboard</button>`);
   },
-  settings() { setKey = ''; renderSettings(); }
+  settings() { setKey = ''; renderSettings(); },
+  saved() { if (cloudOn()) soon(slotNow() === null ? 1000 : CLOUD_GAP); }   // the save slot changed
 };
 
 function refresh() {
@@ -231,6 +233,7 @@ async function submit(info) {
 async function sync() {
   if (!user || !me) return false;
   flushStats();
+  cloud(() => reconcile());
   if (!await loadMine()) { note = OFFLINE; refresh(); return false; }
   const rows = [], made = [];
   for (const m of MAPS) {
@@ -256,6 +259,7 @@ async function onSession(session) {
   const uid = session && session.user ? session.user.id : null;
   if (uid && user && user.id === uid) return;      // token refresh or a repeat event
   const seq = ++sessionSeq;
+  unask(); clearTimeout(cloudTimer); cloudTimer = 0; cloudOff = false;
   user = uid ? { id: uid } : null; me = undefined; mine = {}; admin = false; editor = false;
   state = uid ? 'in' : 'out';
   if (last && !uid) last.status = 'out';
@@ -316,6 +320,121 @@ const flushFirst = () => Promise.race([flushStats(), new Promise(r => setTimeout
 const pendingStats = () => { const t = ls.get('statsOut') || {}; return { sec: Math.max(0, t.sec || 0), riders: Math.max(0, t.riders || 0) }; };
 setInterval(flushStats, 60000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushStats(); });
+
+// ---------- cloud saves ----------
+// The game in progress is kept on the account too (saves and put_save() in supabase/schema.sql), so it carries over
+// to the player's other devices. underline.cloud holds the last save this browser and the account agreed on:
+// { uid, rev, sum }, where rev is the account's revision and sum a hash of the save's text ('' for none). Measured
+// against it, if only this browser's save has changed it goes up; if only the account's has, it comes down, unless
+// that game is open here; if both have, to different games, the player picks one (UL.save.ask). While a game is
+// played, changes go up at most every 20 seconds, and straight away when the page is hidden or closed.
+// put_save() replaces only the revision this browser last saw, so a device that has fallen behind can't put an older
+// game over a newer one. Signed in without a username, the save waits for the username.
+const CLOUD_GAP = 20000;
+const sumOf = t => { if (t == null) return ''; let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + '.' + t.length; };
+let token = '';         // the session's access token, for the save sent as the page closes
+let cloudChain = Promise.resolve(), cloudBusy = 0, cloudTimer = 0, cloudDue = 0, cloudSeen = 0, cloudOff = false;
+let asking = null;      // the account's revision the player is being asked about
+let sending = '';       // the save sendNow() has sent and not heard back about (hidden, then closed: sent once)
+const cloudOn = () => !!(sb && user && me && !cloudOff && window.UL?.save);
+const slotNow = () => window.UL.save.text();
+const agreed = () => { const m = ls.get('cloud'); return m && user && m.uid === user.id && Number.isFinite(m.rev) ? m : null; };
+const agree = (rev, sum) => ls.set('cloud', { uid: user.id, rev, sum });
+function cloud(f) {     // one at a time
+  cloudBusy++;
+  return (cloudChain = cloudChain.then(() => (cloudOn() ? f() : null)).catch(e => console.warn('Underline: cloud save failed', e)).finally(() => { cloudBusy--; }));
+}
+function soon(ms) {
+  const due = Date.now() + ms;
+  if (cloudTimer && cloudDue <= due) return;
+  clearTimeout(cloudTimer); cloudDue = due;
+  cloudTimer = setTimeout(() => { cloudTimer = 0; cloud(() => pushSave()); }, ms);
+}
+function cloudErr(error) {
+  // A missing table or function means supabase/schema.sql hasn't been run again since saves were added.
+  if (/^(PGRST20[25]|42P01|42883)$/.test(error.code || '')) {
+    cloudOff = true;
+    console.warn('Underline: cloud saves are off (' + error.code + ' ' + error.message + '). If the database is missing saves or put_save(), run supabase/schema.sql again.');
+  } else soon(60000);   // offline: try again in a minute
+}
+async function pushSave() {
+  const b = agreed();
+  if (!b) return reconcile();
+  if (asking !== null) return;
+  const text = slotNow(), sum = sumOf(text);
+  if (sum !== b.sum) return putSave(text, sum, b.rev, 0);
+}
+async function putSave(text, sum, rev, tries) {
+  const uid = user.id;
+  const { data, error } = await sb.rpc('put_save', { p_game: GAME, p_data: text, p_rev: rev });
+  if (!user || user.id !== uid) return;
+  if (error) return cloudErr(error);
+  if (data == null) return tries < 3 ? reconcile(tries + 1) : null;   // the account's save changed meanwhile
+  agree(data, sum);
+}
+async function reconcile(tries = 0) {
+  const uid = user.id, b = agreed(), q = () => sb.from('saves').select('data,rev,updated_at').eq('player_id', uid).eq('game', GAME).maybeSingle();
+  cloudSeen = Date.now();
+  window.UL.save.flush();
+  let r = await sb.from('saves').select('rev').eq('player_id', uid).eq('game', GAME).maybeSingle();
+  if (!user || user.id !== uid) return;
+  if (r.error) return cloudErr(r.error);
+  const crev = r.data ? r.data.rev : 0;
+  if (b && crev === b.rev && !asking) {     // the account's save is the one agreed on
+    const text = slotNow(), sum = sumOf(text);
+    return sum === b.sum ? null : putSave(text, sum, crev, tries);
+  }
+  if (asking === crev) return;               // already asking about this one
+  r = await q();
+  if (!user || user.id !== uid) return;
+  if (r.error) return cloudErr(r.error);
+  const row = r.data, theirs = row ? row.data : null, rev = row ? row.rev : 0, tsum = sumOf(theirs);
+  window.UL.save.flush();
+  const text = slotNow(), sum = sumOf(text), was = ls.get('cloud'), changed = !b || sum !== b.sum, live = window.UL.save.live();
+  if (sum === tsum) { unask(); return agree(rev, tsum); }
+  // none on the account: nothing there to lose
+  if (theirs == null) { unask(); return changed || live ? putSave(text, sum, rev, tries) : take(null, rev); }
+  // this browser's save is on the account already, or there is none here, or it is kept on the account it came from
+  if (!live && (!changed || text == null || (was && was.uid !== uid && was.sum === sum))) { unask(); return take(theirs, rev); }
+  ask(theirs, rev, row.updated_at);
+}
+function take(text, rev) { if (window.UL.save.use(text)) agree(rev, sumOf(text)); }
+function ask(theirs, rev, at) {
+  const uid = user.id;
+  asking = rev;
+  window.UL.save.ask({ cloud: theirs, at, pick(which) {
+    if (asking === rev) asking = null;
+    if (!user || user.id !== uid) return;
+    if (which === 'cloud') agree(rev, sumOf(theirs));     // the game has put it in the slot
+    else cloud(() => { window.UL.save.flush(); const t = slotNow(); return putSave(t, sumOf(t), rev, 0); });
+  } });
+}
+function unask() { if (asking !== null) { asking = null; window.UL?.save?.ask(null); } }
+// As the page is hidden or closed, what hasn't gone up goes now, in a request that outlives the page.
+function sendNow() {
+  if (!cloudOn() || !token || asking !== null) return;
+  const b = agreed();
+  if (!b) return;
+  const text = slotNow(), sum = sumOf(text);
+  if (sum === b.sum || sum === sending) return;
+  clearTimeout(cloudTimer); cloudTimer = 0;
+  if (cloudBusy) { cloud(() => pushSave()); return; }   // after the one under way
+  const body = JSON.stringify({ p_game: GAME, p_data: text, p_rev: b.rev }), uid = user.id;
+  sending = sum;
+  fetch(SUPABASE_URL + '/rest/v1/rpc/put_save', { method: 'POST', keepalive: body.length < 60000, body,
+    headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } })
+    .then(res => (res.ok ? res.json() : null))
+    .then(rev => { const m = agreed(); if (Number.isFinite(rev) && user && user.id === uid && m && m.rev === b.rev) agree(rev, sum); })
+    .catch(() => { /* it goes up next time */ })
+    .finally(() => { if (sending === sum) sending = ''; });
+}
+// Coming back to the page, or every minute while it's in view, it checks for a game saved on another device.
+const recheck = () => { if (Date.now() - cloudSeen > 10000) cloud(() => reconcile()); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) sendNow(); else recheck(); });
+window.addEventListener('pagehide', sendNow);
+document.addEventListener('freeze', sendNow);
+window.addEventListener('focus', recheck);
+setInterval(() => { if (!document.hidden) cloud(() => reconcile()); }, 60000);
 
 // ---------- dialogs ----------
 function show(kind, html, wide = false) {
@@ -378,7 +497,7 @@ function renderSettings(force) {
   let h = '<h3>Account</h3>';
   if (state === 'loading') h += '<p class="small">Checking sign-in…</p>';
   else if (state === 'error') h += '<p class="small">Sign-in is unavailable right now.</p>';
-  else if (state === 'out') h += `<p class="small" style="margin-bottom:10px">Sign in to join the leaderboards and keep your stats across devices.</p>${SIGN_IN}`;
+  else if (state === 'out') h += `<p class="small" style="margin-bottom:10px">Sign in to join the leaderboards and keep your stats and saved game across devices.</p>${SIGN_IN}`;
   else if (me === undefined) h += '<p class="small">Signed in. Loading your account…</p>';
   else h += `<form class="olset" id="olSetName" novalidate><label for="olSetInput">${me ? 'Username' : 'Pick a username'}</label>
     <div class="olrow"><input id="olSetInput" name="username" maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="olSetErr olSetRule" value="${me ? esc(me.username) : ''}"><button class="btn" type="submit">Save</button></div>
@@ -746,7 +865,7 @@ async function signIn() {
 
 async function signOut() {
   hide();
-  await flushFirst();
+  await Promise.all([flushFirst(), Promise.race([cloud(() => { window.UL.save.flush(); return pushSave(); }), new Promise(r => setTimeout(r, 2000))])]);
   const { error } = await sb.auth.signOut({ scope: 'local' });
   if (error) { note = "Couldn't sign out. Try again."; refresh(); }
 }
@@ -819,6 +938,7 @@ function init() {
   loadLevels();
   let first = true;
   sb.auth.onAuthStateChange((event, session) => {
+    token = session ? session.access_token : '';
     // Supabase asks that other calls wait until this callback has returned.
     setTimeout(() => {
       if (first) {
