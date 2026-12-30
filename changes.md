@@ -1,8 +1,8 @@
 # Changes
 
-- Total changes: 129
-- Features: 71
-- Fixes: 58
+- Total changes: 131
+- Features: 72
+- Fixes: 59
 
 Every bug fix and feature, in the order they were made. A feature is something new, or a deliberate change to how the game plays or looks. A fix corrects something that was broken, looked wrong, or was tuned wrong (balance changes count as fixes).
 
@@ -137,3 +137,5 @@ Every bug fix and feature, in the order they were made. A feature is something n
 | 127 | 2026-12-19 | Feature | Cloud saves, the database: a `saves` table holds each player's game in progress, exactly as the browser saves it, with a revision number. It changes only through `put_save()`, which replaces the save only if the account still has the revision the browser last saw, so a device that has fallen behind can't put an older game over a newer one. Players read only their own. Run `supabase/schema.sql` again to add it. |
 | 128 | 2026-12-19 | Feature | Cloud saves in the game: signed in with a username, the saved game goes to the account (at most every 20 seconds while playing, at once on the way to the main menu, when a game ends, and when the page is hidden or closed) and comes in from it on sign-in, on coming back to the page and every minute while it's in view. A game saved on another device comes in quietly when this browser's hasn't changed since, and the Resume tile shows it. A game played signed out goes up on the next sign-in; signing out sends what's waiting first. Without a username, or before the database has the table, the game saves in the browser only. |
 | 129 | 2026-12-19 | Feature | When this browser and the account both have new, different games, the game asks which to keep: at the main menu, Two saved games, with each one's city, week, day and riders and when the account's was saved; during a game, Saved on another device, which pauses it, with Load the account's game or Keep playing this one. It waits for the welcome screen and any open card or dialog, and Escape doesn't dismiss it. |
+| 130 | 2026-12-30 | Fix | A line that has to turn sharply at a stop now turns there, in a V of up to 135°, instead of sending the link before it far out of its way to come into the stop from the side. A Hong Kong week-one loop drew its link between two nearly level stations as a big detour up and round, because water by one of them ruled out the direct way on. A link now hooks round only where the line would otherwise run straight back on itself, and a turn at a stop is judged by where the links show beside the station, so a short end leg hidden under it can't make a turn look gentler than it is. |
+| 131 | 2026-12-30 | Feature | Enter presses Continue on the welcome screen (signed in, having played before) straight away, without waiting for the animation to finish. On the screen that offers the tutorial, Enter does nothing unless a button has the focus. |

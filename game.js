@@ -271,7 +271,9 @@ function linkShapes(A, B) {                            // every candidate shape 
     const raw = [[A.x + ox, A.y + oy]]; let x = A.x, y = A.y;
     for (let i = 0; i < seq.length - 1; i++) { x += DIR[seq[i]][0] * lens[i]; y += DIR[seq[i]][1] * lens[i]; raw.push([x, y]); }
     raw.push([B.x - ox, B.y - oy]);
-    out.push({ seq, id: seq.join(''), raw, bends: seq.length - 1, cls: seq[0] & 1 });
+    // vs, ve: the way the link leaves A and reaches B where it shows, past an end leg short enough to end under the stop
+    const n = seq.length, short = i => n > 1 && Math.hypot(raw[i + 1][0] - raw[i][0], raw[i + 1][1] - raw[i][1]) < ST_R;
+    out.push({ seq, id: seq.join(''), raw, bends: n - 1, cls: seq[0] & 1, vs: short(0) ? seq[1] : seq[0], ve: short(n - 1) ? seq[n - 2] : seq[n - 1] });
   };
   const bulge = (p, c, q) => {                         // p and q at right angles, c between them
     const [P, Q] = split2(vx, vy, p, q), m = Math.min(P, Q);
@@ -293,7 +295,7 @@ function linkShapes(A, B) {                            // every candidate shape 
     }
   }
   if (len >= 1) {
-    // Hooks: a link that keeps turning in 45° steps, for a line that has to double back on itself.
+    // Hooks: a link that keeps turning in 45° steps, for a line that would otherwise run straight back on itself.
     // It leaves on p, curves through two short diagonals and arrives three steps round (135°).
     const r = clamp(len * .3, 16, 34);
     for (let p = 0; p < 8; p++) for (const t of [1, -1]) {
@@ -317,9 +319,12 @@ function shapesOf(a, b) {                              // cached, always from th
 // Costs. Crossings first (never spend a tunnel or bridge a shape could avoid, even to save a sharp
 // turn), then turns sharper than 90° at a stop, then the player's chosen bend, then extra bends,
 // matching lines that share the link, keeping a link's current shape, and turning at a stop at all.
-// A right-angle turn at a stop is fine, and cheaper than giving a link a second bend to avoid it;
-// where a line must double back, it turns 90° at the stop and its links bend in 45° steps the rest.
-const K_WET = 10000, K_SHARP = 1000, K_PREF = 12, K_HOOK = 9, K_TWO = 3, K_SHARE = 2, K_RIGHT = 2, K_KEEP = 1.5, K_TURN = .5;
+// A right-angle turn at a stop is fine, and cheaper than giving a link a second bend to avoid it.
+// A hook costs more than a 135° turn at a stop and less than turning right round: a line that has to turn
+// sharply at a stop does so there, in a V, rather than swing a link far out of its way to come in from the
+// side; only where it would otherwise run straight back the way it came does a link hook round.
+// A turn at a stop is judged by the way the links show beside it too (vs, ve), not only by a short end leg under it.
+const K_WET = 10000, K_SHARP = 1000, K_PREF = 12, K_HOOK = 1500, K_TWO = 3, K_SHARE = 2, K_RIGHT = 2, K_KEEP = 1.5, K_TURN = .5;
 const bendCost = s => s.bends > 2 ? K_TWO + K_HOOK : s.bends > 1 ? K_TWO : 0;
 // Running on top of another line's link (one between a different pair of stops, so it can't be drawn
 // as a side-by-side bundle) costs by the length shared: a long shared stretch outweighs an extra bend
@@ -360,6 +365,7 @@ function overlap(O, s, k) {
   return tot;
 }
 const turnCost = (e, s) => { const t = m8(s - e), n = Math.min(t, 8 - t); return n === 0 ? 0 : n === 1 ? K_TURN : n === 2 ? K_RIGHT : K_SHARP * (n - 2); };
+const turnAt = (x, y) => Math.max(turnCost(x.en, y.st), turnCost(x.enV, y.stV));   // from link x into link y at their stop
 function solveLine(L, st, loop, share, occ, ports) {
   const n = st.length, m = loop ? n : n - 1, C = [];
   for (let i = 0; i < m; i++) {
@@ -367,6 +373,7 @@ function solveLine(L, st, loop, share, occ, ports) {
     const pref = list.oneBend && L.flips && L.flips.has(k) ? +L.flips.get(k) : -1, keep = L.keep && L.keep.get(k), sh = share && share.get(k);
     C.push(list.map(s => ({ s, k, a, b,
       st: rev ? m8(s.seq.at(-1) + 4) : s.seq[0], en: rev ? m8(s.seq[0] + 4) : s.seq.at(-1),
+      stV: rev ? m8(s.ve + 4) : s.vs, enV: rev ? m8(s.vs + 4) : s.ve,
       c: K_WET * s.wet + bendCost(s) + s.cls * .01 + (pref >= 0 && s.cls !== pref ? K_PREF : 0) + (keep && keep !== s.id ? K_KEEP : 0) + (sh && sh !== s.id ? K_SHARE : 0)
         + (occ ? Math.min(K_OVER_MAX, K_OVER * overlap(occ, s, k)) : 0) })));
   if (ports) for (const list of C) for (const x of list) x.c += portCost(ports, L, x.a, x.st) + portCost(ports, L, x.b, m8(x.en + 4));
@@ -376,11 +383,11 @@ function solveLine(L, st, loop, share, occ, ports) {
     const back = [];
     for (let i = 1; i < m; i++) {
       const nc = [], nb = [];
-      for (const y of C[i]) { let best = Infinity, bj = 0; C[i - 1].forEach((x, j) => { const v = cost[j] + turnCost(x.en, y.st); if (v < best) { best = v; bj = j; } }); nc.push(best + y.c); nb.push(bj); }
+      for (const y of C[i]) { let best = Infinity, bj = 0; C[i - 1].forEach((x, j) => { const v = cost[j] + turnAt(x, y); if (v < best) { best = v; bj = j; } }); nc.push(best + y.c); nb.push(bj); }
       cost = nc; back.push(nb);
     }
     let best = Infinity, bj = 0;
-    C[m - 1].forEach((y, j) => { const v = cost[j] + (loop ? turnCost(y.en, C[0][first].st) : 0); if (v < best) { best = v; bj = j; } });
+    C[m - 1].forEach((y, j) => { const v = cost[j] + (loop ? turnAt(y, C[0][first]) : 0); if (v < best) { best = v; bj = j; } });
     const pick = [bj]; for (let i = m - 2; i >= 0; i--) pick.unshift(back[i][pick[0]]);
     return { best, pick };
   };
@@ -450,7 +457,8 @@ function noRoom(P, S) {
 function freeShape(S, P, inDir = -1, outDir = -1) {
   let best = null, bc = Infinity;
   for (const s of linkShapes(S, P)) {
-    const c = K_WET * s.wet + bendCost(s) + s.cls * .01 + (inDir >= 0 ? turnCost(inDir, s.seq[0]) : 0) + (outDir >= 0 ? turnCost(s.seq.at(-1), outDir) : 0);
+    const c = K_WET * s.wet + bendCost(s) + s.cls * .01 + (inDir >= 0 ? Math.max(turnCost(inDir, s.seq[0]), turnCost(inDir, s.vs)) : 0)
+      + (outDir >= 0 ? Math.max(turnCost(s.seq.at(-1), outDir), turnCost(s.ve, outDir)) : 0);
     if (c < bc) { bc = c; best = s; }
   }
   return best.pts;
@@ -2283,7 +2291,12 @@ function soundUI() { const b = $('#sndBtn'); b.setAttribute('aria-pressed', Stri
 $('#sndBtn').onclick = () => { SND.on = !SND.on; store.set('sound', SND.on); soundUI(); sfx('line'); };
 soundUI();
 window.addEventListener('keydown', e => {
-  if (!G) { if (e.key === 'Escape') { if (WEL.on && !settingsOpen) hideWelcome(); else closeSettings(); } return; }
+  if (!G) {
+    if (e.key === 'Escape') { if (WEL.on && !settingsOpen) hideWelcome(); else closeSettings(); }
+    // Enter presses Continue on the welcome screen as soon as it shows, without waiting for the animation
+    else if (e.key === 'Enter' && !e.isComposing && WEL.on && !settingsOpen && $('#veil').hidden && $('#welcome').dataset.back) { e.preventDefault(); $('#wGo').click(); }
+    return;
+  }
   if (e.code === 'Space' && !G.modal && !G.over && !G.paused) { e.preventDefault(); setSpeed(G.speed ? 0 : G.lastSpeed || 1, true); }
   else if ((e.key === '1' || e.key === '2') && !G.modal && !G.over && !G.paused) setSpeed(+e.key);
   else if (e.key === 'Escape') { if (staleOpen || cloudOpen) return; if (G.paused) { G.paused = false; closeVeil(); } else pauseMenu(); }
