@@ -163,7 +163,7 @@ window.ULX = {
     if (sb && MAPS.some(m => m.id === city)) el.querySelector('.row')?.insertAdjacentHTML('beforeend', `<button class="btn" data-ol="board" data-city="${esc(city)}">Leaderboard</button>`);
   },
   settings() { setKey = ''; renderSettings(); },
-  saved() { if (cloudOn()) soon(slotNow() === null ? 1000 : CLOUD_GAP); }   // the save slot changed
+  saved(city) { if (cloudOn()) soon(S().text(city) === null ? 1000 : CLOUD_GAP); }   // a city's save changed
 };
 
 function refresh() {
@@ -322,24 +322,33 @@ setInterval(flushStats, 60000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushStats(); });
 
 // ---------- cloud saves ----------
-// The game in progress is kept on the account too (saves and put_save() in supabase/schema.sql), so it carries over
-// to the player's other devices. underline.cloud holds the last save this browser and the account agreed on:
-// { uid, rev, sum }, where rev is the account's revision and sum a hash of the save's text ('' for none). Measured
-// against it, if only this browser's save has changed it goes up; if only the account's has, it comes down, unless
-// that game is open here; if both have, to different games, the player picks one (UL.save.ask). While a game is
-// played, changes go up at most every 20 seconds, and straight away when the page is hidden or closed.
-// put_save() replaces only the revision this browser last saw, so a device that has fallen behind can't put an older
-// game over a newer one. Signed in without a username, the save waits for the username.
-const CLOUD_GAP = 20000;
+// Each city's game in progress is kept on the account too (saves and put_save() in supabase/schema.sql), in a row of
+// its own named underline-<city>, so it carries over to the player's other devices. underline.cloud holds, per city,
+// the last save this browser and the account agreed on: { uid, saves: { city: { rev, sum } } }, where rev is the
+// account's revision and sum a hash of the save's text ('' for none). Measured against it, if only this browser's
+// save has changed it goes up, and if only the account's has, it comes down, unless that game is open here. Where
+// one save simply carries on from the other (UL.save.order: the same game, played on from where the other stops),
+// the one further on is kept, whichever side it is on, even in place of the game open here if that hasn't moved on.
+// Only games that went different ways are put to the player (UL.save.ask), one city at a time. While a game is
+// played, changes go up at most every 20 seconds, and straight away when the page is hidden or closed. put_save()
+// replaces only the revision this browser last saw, so a device that has fallen behind can't put an older game over
+// a newer one. Signed in without a username, saves wait for the username.
+// Before saves were kept per city the one game was the row underline: it moves to its city's row (moveOld).
+const CLOUD_GAP = 20000, PRE = GAME + '-';
 const sumOf = t => { if (t == null) return ''; let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + '.' + t.length; };
+const okCity = c => /^[a-z0-9-]{1,32}$/.test(c) && (PRE + c).length <= 32;
 let token = '';         // the session's access token, for the save sent as the page closes
 let cloudChain = Promise.resolve(), cloudBusy = 0, cloudTimer = 0, cloudDue = 0, cloudSeen = 0, cloudOff = false;
-let asking = null;      // the account's revision the player is being asked about
-let sending = '';       // the save sendNow() has sent and not heard back about (hidden, then closed: sent once)
-const cloudOn = () => !!(sb && user && me && !cloudOff && window.UL?.save);
-const slotNow = () => window.UL.save.text();
-const agreed = () => { const m = ls.get('cloud'); return m && user && m.uid === user.id && Number.isFinite(m.rev) ? m : null; };
-const agree = (rev, sum) => ls.set('cloud', { uid: user.id, rev, sum });
+const asking = new Map();   // city -> { rev, theirs, at }: the cities whose two games the player is to pick between
+let shown = null;           // the city the game is asking about now
+const sending = new Set();  // city|sum: saves sendNow() has sent and not heard back about (hidden, then closed: sent once)
+const cloudOn = () => !!(sb && user && me && !cloudOff && window.UL?.save?.ids);
+const S = () => window.UL.save;
+const metaOf = () => { const m = ls.get('cloud'); return m && user && m.uid === user.id ? m : null; };
+const agreedOf = city => { const e = metaOf()?.saves?.[city]; return e && Number.isFinite(e.rev) ? e : null; };
+function agree(city, rev, sum) { const m = metaOf() || { uid: user.id }; (m.saves = m.saves || {})[city] = { rev, sum }; ls.set('cloud', m); }
+function forget(city) { const m = metaOf(); if (m?.saves?.[city]) { delete m.saves[city]; ls.set('cloud', m); } }
+const citiesOf = m => [...new Set([...S().ids(), ...Object.keys(m?.saves || {})])].filter(okCity);
 function cloud(f) {     // one at a time
   cloudBusy++;
   return (cloudChain = cloudChain.then(() => (cloudOn() ? f() : null)).catch(e => console.warn('Underline: cloud save failed', e)).finally(() => { cloudBusy--; }));
@@ -357,78 +366,154 @@ function cloudErr(error) {
     console.warn('Underline: cloud saves are off (' + error.code + ' ' + error.message + '). If the database is missing saves or put_save(), run supabase/schema.sql again.');
   } else soon(60000);   // offline: try again in a minute
 }
+// What has changed here since it last matched the account goes up.
 async function pushSave() {
-  const b = agreed();
-  if (!b) return reconcile();
-  if (asking !== null) return;
-  const text = slotNow(), sum = sumOf(text);
-  if (sum !== b.sum) return putSave(text, sum, b.rev, 0);
+  const m = metaOf();
+  if (!m?.saves) return reconcile();
+  for (const city of citiesOf(m)) {
+    if (!cloudOn()) return;
+    const b = agreedOf(city);
+    if (!b) { await recheck1(city, 0); continue; }
+    if (asking.has(city)) continue;
+    const text = S().text(city), sum = sumOf(text);
+    if (sum !== b.sum) await putSave(city, text, sum, b.rev, 0);
+  }
 }
-async function putSave(text, sum, rev, tries) {
+async function putSave(city, text, sum, rev, tries) {
   const uid = user.id;
-  const { data, error } = await sb.rpc('put_save', { p_game: GAME, p_data: text, p_rev: rev });
+  const { data, error } = await sb.rpc('put_save', { p_game: PRE + city, p_data: text, p_rev: rev });
   if (!user || user.id !== uid) return;
   if (error) return cloudErr(error);
-  if (data == null) return tries < 3 ? reconcile(tries + 1) : null;   // the account's save changed meanwhile
-  agree(data, sum);
+  if (data == null) return tries < 3 ? recheck1(city, tries + 1) : null;   // the account's save changed meanwhile
+  agree(city, data, sum);
 }
+async function recheck1(city, tries) {
+  const uid = user.id, r = await sb.from('saves').select('rev').eq('player_id', uid).eq('game', PRE + city).maybeSingle();
+  if (!user || user.id !== uid) return;
+  if (r.error) return cloudErr(r.error);
+  return reconcile1(city, r.data ? r.data.rev : 0, tries, ls.get('cloud'));
+}
+// Every city with a game here or on the account (or agreed on before), measured against the account.
 async function reconcile(tries = 0) {
-  const uid = user.id, b = agreed(), q = () => sb.from('saves').select('data,rev,updated_at').eq('player_id', uid).eq('game', GAME).maybeSingle();
+  const uid = user.id, was = ls.get('cloud');   // as it stood before this: perhaps another account's
   cloudSeen = Date.now();
-  window.UL.save.flush();
-  let r = await sb.from('saves').select('rev').eq('player_id', uid).eq('game', GAME).maybeSingle();
+  S().flush();
+  const r = await sb.from('saves').select('game,rev').eq('player_id', uid).like('game', GAME + '%');
   if (!user || user.id !== uid) return;
   if (r.error) return cloudErr(r.error);
-  const crev = r.data ? r.data.rev : 0;
-  if (b && crev === b.rev && !asking) {     // the account's save is the one agreed on
-    const text = slotNow(), sum = sumOf(text);
-    return sum === b.sum ? null : putSave(text, sum, crev, tries);
+  const revs = new Map();
+  for (const x of r.data || []) if (x.game.startsWith(PRE)) revs.set(x.game.slice(PRE.length), x.rev);
+  const old = (r.data || []).find(x => x.game === GAME);
+  if (old && old.rev !== metaOf()?.moved && !(await moveOld(uid, old.rev, revs))) return;
+  for (const city of new Set([...citiesOf(metaOf()), ...[...revs.keys()].filter(okCity)])) {
+    if (!user || user.id !== uid || cloudOff) return;
+    await reconcile1(city, revs.get(city) || 0, tries, was);
   }
-  if (asking === crev) return;               // already asking about this one
-  r = await q();
-  if (!user || user.id !== uid) return;
-  if (r.error) return cloudErr(r.error);
-  const row = r.data, theirs = row ? row.data : null, rev = row ? row.rev : 0, tsum = sumOf(theirs);
-  window.UL.save.flush();
-  const text = slotNow(), sum = sumOf(text), was = ls.get('cloud'), changed = !b || sum !== b.sum, live = window.UL.save.live();
-  if (sum === tsum) { unask(); return agree(rev, tsum); }
-  // none on the account: nothing there to lose
-  if (theirs == null) { unask(); return changed || live ? putSave(text, sum, rev, tries) : take(null, rev); }
-  // this browser's save is on the account already, or there is none here, or it is kept on the account it came from
-  if (!live && (!changed || text == null || (was && was.uid !== uid && was.sum === sum))) { unask(); return take(theirs, rev); }
-  ask(theirs, rev, row.updated_at);
 }
-function take(text, rev) { if (window.UL.save.use(text)) agree(rev, sumOf(text)); }
-function ask(theirs, rev, at) {
-  const uid = user.id;
-  asking = rev;
-  window.UL.save.ask({ cloud: theirs, at, pick(which) {
-    if (asking === rev) asking = null;
+// The one game saved before saves were kept per city goes to its city's row (unless that city has one already), and
+// the old row is emptied. If this browser had agreed with the old row, it has with the city's row.
+async function moveOld(uid, rev, revs) {
+  const r = await sb.from('saves').select('data').eq('player_id', uid).eq('game', GAME).maybeSingle();
+  if (!user || user.id !== uid) return false;
+  if (r.error) { cloudErr(r.error); return false; }
+  const text = r.data ? r.data.data : null, city = text == null ? null : S().city(text);
+  let done = rev;
+  if (text != null) {
+    if (city && okCity(city) && !revs.get(city)) {
+      const ins = await sb.rpc('put_save', { p_game: PRE + city, p_data: text, p_rev: 0 });
+      if (!user || user.id !== uid) return false;
+      if (ins.error) { cloudErr(ins.error); return false; }
+      if (ins.data != null) {
+        revs.set(city, ins.data);
+        const m = metaOf();
+        if (m && m.rev === rev && m.sum === sumOf(text)) agree(city, ins.data, m.sum);
+      }
+    }
+    const del = await sb.rpc('put_save', { p_game: GAME, p_data: null, p_rev: rev });
+    if (!user || user.id !== uid) return false;
+    if (del.error) { cloudErr(del.error); return false; }
+    if (del.data != null) done = del.data;
+  }
+  const m = metaOf() || { uid };
+  delete m.rev; delete m.sum; m.moved = done; ls.set('cloud', m);
+  return true;
+}
+// One city: crev is the account's revision of its row (0: none); was, what this browser had agreed on before.
+async function reconcile1(city, crev, tries, was) {
+  const uid = user.id, b = agreedOf(city), q = asking.get(city);
+  if (b && crev === b.rev && !q) {          // the account's save is the one agreed on
+    const text = S().text(city), sum = sumOf(text);
+    return sum === b.sum ? null : putSave(city, text, sum, crev, tries);
+  }
+  if (q && q.rev === crev) return;          // already asking about this one
+  let theirs = null, rev = 0, at = null;
+  if (crev) {
+    const r = await sb.from('saves').select('data,rev,updated_at').eq('player_id', uid).eq('game', PRE + city).maybeSingle();
     if (!user || user.id !== uid) return;
-    if (which === 'cloud') agree(rev, sumOf(theirs));     // the game has put it in the slot
-    else cloud(() => { window.UL.save.flush(); const t = slotNow(); return putSave(t, sumOf(t), rev, 0); });
+    if (r.error) return cloudErr(r.error);
+    if (r.data) ({ data: theirs, rev, updated_at: at } = r.data);
+  }
+  S().flush();
+  const text = S().text(city), sum = sumOf(text), tsum = sumOf(theirs), changed = !b || sum !== b.sum, live = S().live(city);
+  if (sum === tsum) { unask(city); return rev ? agree(city, rev, tsum) : forget(city); }
+  // none on the account: nothing there to lose
+  if (theirs == null) { unask(city); return changed || live ? putSave(city, text, sum, rev, tries) : take(city, null, rev); }
+  // one carries on from the other: the one further on is kept (the game open here waits for a quiet moment)
+  const ord = text == null ? null : S().order(text, theirs);
+  if (ord === 'behind' || (ord === 'same' && !changed && !live)) { unask(city); return S().calm(city) ? take(city, theirs, rev, true) : null; }
+  if (ord === 'ahead' || ord === 'same') { unask(city); return putSave(city, text, sum, rev, tries); }
+  // this browser's save is on the account already, or there is none here, or it is kept on the account it came from
+  if (!live && (!changed || text == null || (was && was.uid !== uid && was.saves?.[city]?.sum === sum))) { unask(city); return take(city, theirs, rev); }
+  ask(city, theirs, rev, at);
+}
+function take(city, text, rev, note) { if (S().use(city, text, note)) agree(city, rev, sumOf(text)); }
+function ask(city, theirs, rev, at) {
+  asking.set(city, { rev, theirs, at });
+  if (shown === city) shown = null;   // asked again, about a newer game on the account
+  showNext();
+}
+function showNext() {
+  if (shown !== null || !asking.size) return;
+  const [city, q] = asking.entries().next().value, uid = user.id;
+  shown = city;
+  S().ask({ city, cloud: q.theirs, at: q.at, pick(which) {
+    if (asking.get(city) === q) asking.delete(city);
+    if (shown === city) shown = null;
+    if (user && user.id === uid) {
+      if (which === 'cloud') agree(city, q.rev, sumOf(q.theirs));     // the game has put it in the slot
+      else cloud(() => { S().flush(); const t = S().text(city); return putSave(city, t, sumOf(t), q.rev, 0); });
+    }
+    showNext();
   } });
 }
-function unask() { if (asking !== null) { asking = null; window.UL?.save?.ask(null); } }
+function unask(city) {
+  if (city === undefined) { asking.clear(); if (shown !== null) { shown = null; window.UL?.save?.ask(null); } return; }
+  if (!asking.delete(city) || shown !== city) return;
+  shown = null; S().ask(null); showNext();
+}
 // As the page is hidden or closed, what hasn't gone up goes now, in a request that outlives the page.
 function sendNow() {
-  if (!cloudOn() || !token || asking !== null) return;
-  const b = agreed();
-  if (!b) return;
-  const text = slotNow(), sum = sumOf(text);
-  if (sum === b.sum || sum === sending) return;
-  clearTimeout(cloudTimer); cloudTimer = 0;
-  if (cloudBusy) { cloud(() => pushSave()); return; }   // after the one under way
-  const body = JSON.stringify({ p_game: GAME, p_data: text, p_rev: b.rev }), uid = user.id;
-  sending = sum;
-  fetch(SUPABASE_URL + '/rest/v1/rpc/put_save', { method: 'POST', keepalive: body.length < 60000, body,
-    headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } })
-    .then(res => (res.ok ? res.json() : null))
-    .then(rev => { const m = agreed(); if (Number.isFinite(rev) && user && user.id === uid && m && m.rev === b.rev) agree(rev, sum); })
-    .catch(() => { /* it goes up next time */ })
-    .finally(() => { if (sending === sum) sending = ''; });
+  if (!cloudOn() || !token) return;
+  const m = metaOf(), uid = user.id;
+  if (!m?.saves) return;
+  for (const city of citiesOf(m)) {
+    const b = agreedOf(city);
+    if (!b || asking.has(city)) continue;
+    const text = S().text(city), sum = sumOf(text), tag = city + '|' + sum;
+    if (sum === b.sum || sending.has(tag)) continue;
+    clearTimeout(cloudTimer); cloudTimer = 0;
+    if (cloudBusy) { cloud(() => pushSave()); return; }   // after the one under way
+    const body = JSON.stringify({ p_game: PRE + city, p_data: text, p_rev: b.rev });
+    sending.add(tag);
+    fetch(SUPABASE_URL + '/rest/v1/rpc/put_save', { method: 'POST', keepalive: body.length < 60000, body,
+      headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } })
+      .then(res => (res.ok ? res.json() : null))
+      .then(rev => { const e = agreedOf(city); if (Number.isFinite(rev) && user && user.id === uid && e && e.rev === b.rev) agree(city, rev, sum); })
+      .catch(() => { /* it goes up next time */ })
+      .finally(() => sending.delete(tag));
+  }
 }
-// Coming back to the page, or every minute while it's in view, it checks for a game saved on another device.
+// Coming back to the page, or every minute while it's in view, it checks for games saved on other devices.
 const recheck = () => { if (Date.now() - cloudSeen > 10000) cloud(() => reconcile()); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) sendNow(); else recheck(); });
 window.addEventListener('pagehide', sendNow);
